@@ -307,12 +307,37 @@ def include_shared_document(db, job_id, document_id, included):
 
 
 def move_company(db, company_id, x, y):
-    """Remembers the place on the map. Returns False if the company does not exist."""
-    with db:    # saves at the end, changes nothing if there is an error
-        return db.execute("UPDATE company SET x = ?, y = ? WHERE id = ?", (x, y, company_id)).rowcount == 1
+    """Remembers the place on the board. Returns False if the company does not exist."""
+    return db.execute("UPDATE company SET x = ?, y = ? WHERE id = ?", (x, y, company_id)).rowcount == 1
 
 
 def forget_positions(db):
     """Afterwards the board calculates every place again."""
     with db:
         db.execute("UPDATE company SET x = NULL, y = NULL")
+
+
+def all_areas(db):
+    return db.execute("SELECT * FROM area ORDER BY id").fetchall()
+
+
+def add_area(db, area):
+    return db.execute(
+        "INSERT INTO area (title, color, x, y, width, height) VALUES (:title, :color, :x, :y, :width, :height)", area
+    ).lastrowid
+
+
+def update_area(db, area_id, area):
+    """Returns False if the area does not exist."""
+    return db.execute(
+        """
+        UPDATE area SET title = :title, color = :color, x = :x, y = :y, width = :width, height = :height
+        WHERE id = :id
+        """,
+        {**area, "id": area_id},
+    ).rowcount == 1
+
+
+def delete_area(db, area_id):
+    """Deletes only the area. The companies on it stay where they are."""
+    return db.execute("DELETE FROM area WHERE id = ?", (area_id,)).rowcount == 1

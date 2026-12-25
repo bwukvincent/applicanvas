@@ -21,7 +21,7 @@ folder outside this repo. PDFs you drop onto a job are copied into that folder. 
 grades, are stored once under "Shared documents" and ticked for every job that got them.
 
 The whiteboard lives in `map/`. Every company is a frame with its jobs inside. The frames arrange themselves until
-you move them.
+you move them. Behind them you can draw colored areas with a title, such as "Send this week".
 The Archivo typeface is licensed under the SIL Open Font License (`map/fonts/LICENSE.txt`).
 
 The code was written by Claude. The design decisions are mine.

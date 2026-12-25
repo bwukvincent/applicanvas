@@ -11,6 +11,7 @@ const message = document.getElementById("message");
 
 let companies = [];
 let jobs = [];
+let areas = [];    // fields you draw on the board, they lie behind the companies
 let trash = { jobs: [], documents: [] };
 let sharedDocuments = [];    // each one is stored once and can be ticked for many jobs
 let view = { x: 0, y: 0, zoom: 1 };    // which part of the map is visible
@@ -29,8 +30,8 @@ async function request(address, method = "GET", data) {
 }
 
 async function load() {
-  [companies, jobs, trash, sharedDocuments] = await Promise.all(
-    ["/api/companies", "/api/jobs", "/api/trash", "/api/shared-documents"].map(address => request(address)),
+  [companies, jobs, trash, sharedDocuments, areas] = await Promise.all(
+    ["/api/companies", "/api/jobs", "/api/trash", "/api/shared-documents", "/api/areas"].map(address => request(address)),
   );
   const inTrash = trash.jobs.length + trash.documents.length;
   document.getElementById("open-trash").textContent = inTrash ? `Trash (${inTrash})` : "Trash";
@@ -69,9 +70,10 @@ function element(tag, className, text) {
   return node;
 }
 
-/** Creates one frame for every company with a card for each of its jobs. */
+/** Creates the areas and one frame for every company with a card for each of its jobs. */
 function build() {
   world.replaceChildren();
+  areas.forEach(buildArea);    // first, so that they lie behind the frames
   for (const company of companies) {
     company.button = element("section", "frame", "");
     const name = element("button", "name", company.name);
@@ -84,37 +86,53 @@ function build() {
       acceptFiles(job.button, files => showUpload(job, files));
       company.button.append(job.button);
     }
-    makeMovable(company);
+    makeDraggable(company.button, company.button, () => startMovingCompany(company));
     world.append(company.button);
   }
 }
 
-/** Puts every frame in its place. */
+/** Puts every area and every frame in its place. */
 function place() {
   arrange();
+  for (const area of areas) {
+    for (const side of ["width", "height"]) area.button.style[side] = `${area[side]}px`;
+    area.button.style.left = `${area.x}px`;
+    area.button.style.top = `${area.y}px`;
+  }
   for (const { button, place } of companies) {
     button.style.left = `${place.x}px`;
     button.style.top = `${place.y}px`;
   }
 }
 
-/* ---------- Moving frames ---------- */
+/* ---------- Dragging ---------- */
 
 const snap = value => Math.round(value / GRID) * GRID;
 
-/** You can grab a frame anywhere, also on a card. A short click still opens what is under the mouse. */
-function makeMovable(company) {
-  const frame = company.button;
+function startMovingCompany(company) {
+  const { place: from, x, y } = company;
+  return {
+    move(dx, dy) { company.x = snap(from.x + dx); company.y = snap(from.y + dy); },
+    moveExactly(dx, dy) { company.x = from.x + dx; company.y = from.y + dy; },
+    undo() { company.x = x; company.y = y; },
+    save: () => request(`/api/companies/${company.id}/position`, "PUT", { x: company.x, y: company.y }),
+  };
+}
+
+/**
+ * Lets you drag a node by its handle. start() runs when you press the mouse and returns what this drag does:
+ * move(dx, dy) in board units, undo() and save(). A short click still opens what is under the mouse.
+ */
+function makeDraggable(handle, node, start) {
   let dragged = false;
 
-  frame.addEventListener("pointerdown", down => {
+  handle.addEventListener("pointerdown", down => {
     if (down.button !== 0) return;
-    down.stopPropagation();    // otherwise the whole board would move as well
-    const { place: from, x, y } = company;
-    const moveBack = () => { company.x = x; company.y = y; place(); };
+    down.stopPropagation();    // otherwise whatever lies behind would move as well
+    const drag = start();
     dragged = false;
 
-    // Listen on the whole window, because a fast mouse leaves the frame. "end" switches all three off again
+    // Listen on the whole window, because a fast mouse leaves the node. "end" switches all three off again
     const end = new AbortController();
     const listen = (type, react) => addEventListener(type, e => {
       if (e.pointerId === down.pointerId) react(e);
@@ -124,32 +142,33 @@ function makeMovable(company) {
       const dx = e.clientX - down.clientX, dy = e.clientY - down.clientY;
       if (!dragged && Math.hypot(dx, dy) < 6) return;    // a small tremble is still a click
       dragged = true;
-      frame.classList.add("dragged");
-      company.x = snap(from.x + dx / view.zoom);
-      company.y = snap(from.y + dy / view.zoom);
+      node.classList.add("dragged");
+      drag.move(dx / view.zoom, dy / view.zoom);
       place();
     });
     listen("pointercancel", () => {
       end.abort();
-      frame.classList.remove("dragged");
-      moveBack();
+      node.classList.remove("dragged");
+      drag.undo();
+      place();
     });
     listen("pointerup", async () => {
       end.abort();
-      frame.classList.remove("dragged");
+      node.classList.remove("dragged");
       if (!dragged) return;
       setTimeout(() => { dragged = false; });    // after the click that the browser reports now
       try {
-        await request(`/api/companies/${company.id}/position`, "PUT", { x: company.x, y: company.y });
+        await drag.save();
         message.textContent = "";
       } catch {
-        moveBack();    // not saved, so do not pretend it was
-        message.textContent = "The position was not saved. Is the server still running?";
+        drag.undo();    // not saved, so do not pretend it was
+        place();
+        message.textContent = "The change on the board was not saved. Is the server still running?";
       }
     });
   });
-  // After dragging, the browser also reports a click. We catch it before it reaches a card.
-  frame.addEventListener("click", e => { if (dragged) e.stopPropagation(); }, true);
+  // After dragging, the browser also reports a click. We catch it before it opens anything.
+  handle.addEventListener("click", e => { if (dragged) e.stopPropagation(); }, true);
 }
 
 /* ---------- Moving and zooming the view ---------- */
@@ -169,16 +188,28 @@ function zoomBy(factor, mouseX, mouseY) {
   applyView();
 }
 
+/** The rectangle around everything on the board. */
+function edges(margin) {
+  const boxes = [
+    ...areas.map(a => ({ x: a.x, y: a.y, width: a.width, height: a.height })),
+    ...companies.map(c => ({ ...c.place, width: c.button.offsetWidth, height: c.button.offsetHeight })),
+  ];
+  return {
+    left: Math.min(...boxes.map(b => b.x)) - margin,
+    top: Math.min(...boxes.map(b => b.y)) - margin,
+    right: Math.max(...boxes.map(b => b.x + b.width)) + margin,
+    bottom: Math.max(...boxes.map(b => b.y + b.height)) + margin,
+  };
+}
+
 function showAll() {
-  if (!companies.length) return;
-  const left = Math.min(...companies.map(c => c.place.x)) - GAP;
-  const top = Math.min(...companies.map(c => c.place.y)) - GAP;
-  const right = Math.max(...companies.map(c => c.place.x + c.button.offsetWidth)) + GAP;
-  const bottom = Math.max(...companies.map(c => c.place.y + c.button.offsetHeight)) + GAP;
+  if (!companies.length && !areas.length) return;
+  const { left, top, right, bottom } = edges(GAP);
   const header = 76;    // room for the title
-  const zoom = Math.min(1.2, innerWidth / (right - left), (innerHeight - header) / (bottom - top));
+  const width = innerWidth - (details.hidden ? 0 : details.offsetWidth % innerWidth);    // only the part the details leave free
+  const zoom = Math.min(1.2, width / (right - left), (innerHeight - header) / (bottom - top));
   view = {
-    x: innerWidth / 2 - (left + right) / 2 * zoom,
+    x: width / 2 - (left + right) / 2 * zoom,
     y: header + (innerHeight - header) / 2 - (top + bottom) / 2 * zoom,
     zoom,
   };
@@ -248,7 +279,7 @@ async function updateStatus(job, address, method, data) {
 
 function closeDetails() {
   details.hidden = true;
-  world.querySelector(".selected")?.classList.remove("selected");
+  world.querySelectorAll(".selected").forEach(node => node.classList.remove("selected"));
 }
 
 function showDetails(entry) {
@@ -397,8 +428,8 @@ function showJobForm(job) {
     }
     message.textContent = "";
     await load();
-    if (!job) showAll();
     showDetails(jobs.find(j => j.id === id));
+    if (!job) showAll();
   });
   details.replaceChildren(form);
   details.hidden = false;
@@ -617,6 +648,138 @@ async function uploadShared(files) {
   showSharedDocuments();
 }
 
+/* ---------- Areas ---------- */
+
+const COLORS = ["blue", "yellow", "green", "purple", "pink", "gray"];
+
+const areaFacts = ({ title, color, x, y, width, height }) => ({ title, color, x, y, width, height });
+
+function buildArea(area) {
+  area.button = element("section", `area ${area.color}`, "");
+  const title = element("button", "", area.title);
+  const corner = element("div", "corner", "");
+  corner.title = "Drag to resize";
+  area.button.append(title, corner);
+  area.button.addEventListener("click", () => showArea(area));
+  makeDraggable(area.button, area.button, () => startMovingArea(area));
+  makeDraggable(corner, area.button, () => startResizing(area));
+  world.append(area.button);
+}
+
+/** A company lies on an area if its center does. */
+function liesOn(area, company) {
+  const x = company.place.x + company.button.offsetWidth / 2;
+  const y = company.place.y + company.button.offsetHeight / 2;
+  return x > area.x && x < area.x + area.width && y > area.y && y < area.y + area.height;
+}
+
+function startMovingArea(area) {
+  const { x, y } = area;
+  const passengers = companies.filter(c => liesOn(area, c)).map(company => ({ company, ...startMovingCompany(company) }));
+  return {
+    move(dx, dy) {
+      area.x = snap(x + dx);
+      area.y = snap(y + dy);
+      // Everything moves by the same distance, so the arrangement inside stays as it was
+      passengers.forEach(p => p.moveExactly(area.x - x, area.y - y));
+    },
+    undo() {
+      Object.assign(area, { x, y });
+      passengers.forEach(p => p.undo());
+    },
+    save: () => request(`/api/areas/${area.id}`, "PUT", {
+      ...areaFacts(area),
+      companies: passengers.map(({ company: { id, x, y } }) => ({ id, x, y })),
+    }),
+  };
+}
+
+function startResizing(area) {
+  const { width, height } = area;
+  return {
+    move(dx, dy) {
+      area.width = Math.max(10 * GRID, snap(width + dx));
+      area.height = Math.max(6 * GRID, snap(height + dy));
+    },
+    undo: () => Object.assign(area, { width, height }),
+    save: () => request(`/api/areas/${area.id}`, "PUT", areaFacts(area)),
+  };
+}
+
+/** A new area goes to the free space on the right, so it never covers anything. */
+async function addArea() {
+  const board = companies.length || areas.length ? edges(0) : { right: 0, top: 0 };
+  const area = {
+    title: "New area", color: COLORS[areas.length % COLORS.length],
+    x: snap(board.right + GAP), y: snap(board.top), width: 31 * GRID, height: 24 * GRID,
+  };
+  try {
+    const { id } = await request("/api/areas", "POST", area);
+    await load();
+    showArea(areas.find(a => a.id === id));
+    showAll();
+    details.querySelector("input").select();
+    message.textContent = "";
+  } catch {
+    message.textContent = "The area was not added. Is the server still running?";
+  }
+}
+
+function showArea(area) {
+  closeDetails();
+  area.button.classList.add("selected");
+  const close = element("button", "close", "Close");
+  close.addEventListener("click", closeDetails);
+
+  const change = async facts => {
+    try {
+      await request(`/api/areas/${area.id}`, "PUT", { ...areaFacts(area), ...facts });
+      Object.assign(area, facts);
+      message.textContent = "";
+    } catch {
+      message.textContent = "The change was not saved. Is the server still running?";
+    }
+    // Show what is really saved
+    area.button.className = `area ${area.color} selected`;
+    area.button.querySelector("button").textContent = area.title;
+    title.value = area.title;
+    colors.querySelectorAll("input").forEach(i => { i.checked = i.value === area.color; });
+  };
+
+  const title = Object.assign(document.createElement("input"), { value: area.title, autocomplete: "off" });
+  title.addEventListener("change", () => title.value.trim() ? change({ title: title.value.trim() }) : title.value = area.title);
+  title.addEventListener("keydown", e => { if (e.key === "Enter") title.blur(); });
+
+  const colors = element("fieldset", "colors", "");
+  colors.append(element("legend", "", "Color"), ...COLORS.map(color => {
+    const input = Object.assign(document.createElement("input"), { type: "radio", name: "color", value: color, checked: color === area.color });
+    input.className = color;
+    input.setAttribute("aria-label", color);
+    input.addEventListener("change", () => change({ color }));
+    return input;
+  }));
+
+  const remove = element("button", "danger", "Delete area");
+  remove.addEventListener("click", async () => {
+    if (!confirm(`Delete the area “${area.title}”? The companies on it stay.`)) return;
+    try {
+      await request(`/api/areas/${area.id}`, "DELETE");
+      closeDetails();
+      await load();
+      message.textContent = "";
+    } catch {
+      message.textContent = "The area was not deleted. Is the server still running?";
+    }
+  });
+  details.replaceChildren(
+    close, element("h2", "", "Area"), field("Title", title), colors,
+    element("p", "", "Drag companies onto the area. When you move it, they move along. Drag its lower right corner to resize it."),
+    remove,
+  );
+  details.hidden = false;
+  details.scrollTop = 0;
+}
+
 /* ---------- Trash ---------- */
 
 /** No question first: the job can be restored. */
@@ -674,8 +837,26 @@ function trashRow(name, origin, daysLeft, address) {
   return row;
 }
 
+/* ---------- Light and dark ---------- */
+
+const themeButton = document.getElementById("theme");
+
+function setTheme(theme) {
+  document.documentElement.dataset.theme = theme;    // style.css has one block of colors for each value
+  themeButton.textContent = theme === "dark" ? "Light mode" : "Dark mode";
+}
+
+themeButton.addEventListener("click", () => {
+  const theme = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+  setTheme(theme);
+  localStorage.setItem("theme", theme);    // stays in this browser, it is a matter of taste and not application data
+});
+// Until you choose, follow the setting of the computer
+setTheme(localStorage.getItem("theme") ?? (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"));
+
 /* ---------- Start ---------- */
 
+document.getElementById("add-area").addEventListener("click", addArea);
 document.getElementById("open-shared").addEventListener("click", showSharedDocuments);
 document.getElementById("open-trash").addEventListener("click", showTrash);
 
@@ -683,7 +864,7 @@ document.getElementById("add-job").addEventListener("click", () => showJobForm()
 
 document.getElementById("show-all").addEventListener("click", showAll);
 document.getElementById("rearrange").addEventListener("click", async () => {
-  if (!confirm("Forget all positions you chose and rearrange everything?")) return;
+  if (!confirm("Forget where you put the companies and rearrange them? Your areas stay.")) return;
   try {
     await request("/api/positions", "DELETE");
     closeDetails();

@@ -7,6 +7,7 @@ import sys
 from contextlib import closing
 from datetime import date, timedelta
 from pathlib import Path
+from typing import Literal
 
 import uvicorn
 from fastapi import FastAPI, HTTPException, Request, Response
@@ -17,15 +18,18 @@ from pypdfium2 import PdfiumError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from database import (
+    add_area,
     add_document,
     add_job,
     add_shared_document,
     add_status,
+    all_areas,
     all_companies,
     all_jobs,
     all_shared_documents,
     any_path_of,
     connect,
+    delete_area,
     delete_document_for_good,
     delete_for_good,
     delete_old_documents,
@@ -51,6 +55,7 @@ from database import (
     trashed_documents,
     trashed_jobs,
     undo_status,
+    update_area,
     update_job,
 )
 from files import new_job_folder, save_pdf
@@ -69,6 +74,23 @@ class Position(BaseModel):
     """What the browser has to send when something is moved: two numbers. FastAPI rejects anything else."""
     x: float
     y: float
+
+
+class MovedCompany(Position):
+    id: int
+
+
+class Area(Position):
+    model_config = ConfigDict(str_strip_whitespace=True)
+    title: str = Field(min_length=1)
+    color: Literal["blue", "yellow", "green", "purple", "pink", "gray"]
+    width: float = Field(gt=0)
+    height: float = Field(gt=0)
+
+
+class ChangedArea(Area):
+    """If the area was moved, the companies on it moved along."""
+    companies: list[MovedCompany] = []
 
 
 class StatusChange(BaseModel):
@@ -330,7 +352,7 @@ def mark_as_included(job_id: int, document_id: int, mark: IncludedMark):
 
 @app.put("/api/companies/{company_id}/position")
 def update_company_position(company_id: int, position: Position):
-    with closing(connect(FOLDER)) as db:
+    with closing(connect(FOLDER)) as db, db:
         if not move_company(db, company_id, position.x, position.y):
             raise HTTPException(404, "This company does not exist.")
     return position
@@ -361,6 +383,36 @@ def redo_status_change(job_id: int):
     with closing(connect(FOLDER)) as db, db:
         if not redo_status(db, job_id):
             raise HTTPException(409, "There is no status change to redo.")
+
+
+@app.get("/api/areas")
+def list_areas():
+    with closing(connect(FOLDER)) as db:
+        return [dict(area) for area in all_areas(db)]
+
+
+@app.post("/api/areas", status_code=201)
+def create_area(area: Area):
+    with closing(connect(FOLDER)) as db, db:
+        return {"id": add_area(db, area.model_dump())}
+
+
+@app.put("/api/areas/{area_id}", status_code=204)
+def change_area(area_id: int, area: ChangedArea):
+    """Area and companies in one transaction: either everything has moved or nothing."""
+    with closing(connect(FOLDER)) as db, db:
+        if not update_area(db, area_id, area.model_dump(exclude={"companies"})):
+            raise HTTPException(404, "This area does not exist.")
+        for company in area.companies:
+            if not move_company(db, company.id, company.x, company.y):
+                raise HTTPException(404, "One of the companies does not exist.")    # undoes the changes above too
+
+
+@app.delete("/api/areas/{area_id}", status_code=204)
+def remove_area(area_id: int):
+    with closing(connect(FOLDER)) as db, db:
+        if not delete_area(db, area_id):
+            raise HTTPException(404, "This area does not exist.")
 
 
 @app.delete("/api/positions", status_code=204)
