@@ -98,6 +98,7 @@ def delete_for_good(db, job_id):
         return False
     # The foreign keys demand this order: first everything that points to the job, then the job itself
     db.execute("DELETE FROM document WHERE job_id = ?", (job_id,))
+    db.execute("DELETE FROM job_shared_document WHERE job_id = ?", (job_id,))
     db.execute("DELETE FROM status_change WHERE job_id = ?", (job_id,))
     db.execute("DELETE FROM job WHERE id = ?", (job_id,))
     db.execute("DELETE FROM company WHERE id NOT IN (SELECT company_id FROM job)")
@@ -109,6 +110,47 @@ def empty_old_trash(db, deleted_until):
     for job in trashed_jobs(db):
         if job["deleted_on"] <= deleted_until:
             delete_for_good(db, job["id"])
+
+
+def trash_document(db, document_id, today):
+    """Hides the document. Returns False if it does not exist or is already in the trash."""
+    return db.execute(
+        "UPDATE document SET deleted_on = ? WHERE id = ? AND deleted_on IS NULL", (today, document_id)
+    ).rowcount == 1
+
+
+def restore_document(db, document_id):
+    return db.execute(
+        "UPDATE document SET deleted_on = NULL WHERE id = ? AND deleted_on IS NOT NULL", (document_id,)
+    ).rowcount == 1
+
+
+def trashed_documents(db):
+    """Documents in the trash whose job is on the map. If the job is in the trash too, it has to come back first."""
+    return db.execute(
+        """
+        SELECT document.id, document.path, document.deleted_on, job.title AS job, company.name AS company
+        FROM document
+        JOIN job ON job.id = document.job_id
+        JOIN company ON company.id = job.company_id
+        WHERE document.deleted_on IS NOT NULL AND job.deleted_on IS NULL
+        ORDER BY document.deleted_on DESC, document.id DESC
+        """
+    ).fetchall()
+
+
+def delete_document_for_good(db, document_id):
+    """Deletes the entry of a document in the trash. Returns the path of its file, or None if there is no such document."""
+    row = db.execute(
+        "DELETE FROM document WHERE id = ? AND deleted_on IS NOT NULL RETURNING path", (document_id,)
+    ).fetchone()
+    return row["path"] if row else None
+
+
+def delete_old_documents(db, deleted_until):
+    """The same for everything that went into the trash on this day or earlier. Returns the paths."""
+    rows = db.execute("DELETE FROM document WHERE deleted_on <= ? RETURNING path", (deleted_until,)).fetchall()
+    return [row["path"] for row in rows]
 
 
 def add_status(db, job_id, status, since):
@@ -213,14 +255,55 @@ def history_of(db, job_id):
 
 
 def documents_of(db, job_id):
-    """All documents of a job, sorted by kind, the newest of each kind first."""
+    """The documents of a job that are not in the trash, sorted by kind, the newest of each kind first."""
     return db.execute(
-        "SELECT * FROM document WHERE job_id = ? ORDER BY kind, added_on DESC, id DESC", (job_id,)
+        """
+        SELECT * FROM document
+        WHERE job_id = ? AND deleted_on IS NULL
+        ORDER BY kind, added_on DESC, id DESC
+        """,
+        (job_id,),
     ).fetchall()
+
+
+def any_path_of(db, job_id):
+    """The path of any document of this job, even from the trash. It shows which folder the job already has."""
+    row = db.execute("SELECT path FROM document WHERE job_id = ? LIMIT 1", (job_id,)).fetchone()
+    return row["path"] if row else None
 
 
 def document_by_id(db, document_id):
     return db.execute("SELECT * FROM document WHERE id = ?", (document_id,)).fetchone()
+
+
+def add_shared_document(db, path, added_on):
+    return db.execute("INSERT INTO shared_document (path, added_on) VALUES (?, ?)", (path, added_on)).lastrowid
+
+
+def all_shared_documents(db):
+    return db.execute("SELECT * FROM shared_document ORDER BY added_on DESC, id DESC").fetchall()
+
+
+def shared_document_by_id(db, document_id):
+    return db.execute("SELECT * FROM shared_document WHERE id = ?", (document_id,)).fetchone()
+
+
+def shared_documents_of(db, job_id):
+    """The IDs of the shared documents that are ticked for this job."""
+    rows = db.execute("SELECT shared_document_id FROM job_shared_document WHERE job_id = ?", (job_id,))
+    return [row["shared_document_id"] for row in rows]
+
+
+def include_shared_document(db, job_id, document_id, included):
+    """Sets or removes the tick. Doing it twice changes nothing."""
+    if included:
+        db.execute(
+            "INSERT INTO job_shared_document VALUES (?, ?) ON CONFLICT DO NOTHING", (job_id, document_id)
+        )
+    else:
+        db.execute(
+            "DELETE FROM job_shared_document WHERE job_id = ? AND shared_document_id = ?", (job_id, document_id)
+        )
 
 
 def move_company(db, company_id, x, y):
@@ -229,13 +312,7 @@ def move_company(db, company_id, x, y):
         return db.execute("UPDATE company SET x = ?, y = ? WHERE id = ?", (x, y, company_id)).rowcount == 1
 
 
-def move_job(db, job_id, x, y):
-    with db:
-        return db.execute("UPDATE job SET x = ?, y = ? WHERE id = ?", (x, y, job_id)).rowcount == 1
-
-
 def forget_positions(db):
-    """Afterwards the map calculates every place again."""
+    """Afterwards the board calculates every place again."""
     with db:
         db.execute("UPDATE company SET x = NULL, y = NULL")
-        db.execute("UPDATE job SET x = NULL, y = NULL")

@@ -6,13 +6,13 @@ const KIND = { cover_letter: "Cover letter", resume: "Resume", certificate: "Cer
 
 const map = document.getElementById("map");
 const world = document.getElementById("world");
-const lines = document.getElementById("lines");
 const details = document.getElementById("details");
 const message = document.getElementById("message");
 
 let companies = [];
 let jobs = [];
-let trash = [];
+let trash = { jobs: [], documents: [] };
+let sharedDocuments = [];    // each one is stored once and can be ticked for many jobs
 let view = { x: 0, y: 0, zoom: 1 };    // which part of the map is visible
 
 /* ---------- Talking to the server ---------- */
@@ -29,40 +29,34 @@ async function request(address, method = "GET", data) {
 }
 
 async function load() {
-  [companies, jobs, trash] = await Promise.all(
-    ["/api/companies", "/api/jobs", "/api/trash"].map(address => request(address)),
+  [companies, jobs, trash, sharedDocuments] = await Promise.all(
+    ["/api/companies", "/api/jobs", "/api/trash", "/api/shared-documents"].map(address => request(address)),
   );
-  document.getElementById("open-trash").textContent = trash.length ? `Trash (${trash.length})` : "Trash";
+  const inTrash = trash.jobs.length + trash.documents.length;
+  document.getElementById("open-trash").textContent = inTrash ? `Trash (${inTrash})` : "Trash";
   build();
   place();
 }
 
 /* ---------- Arranging: the saved place, otherwise a calculated one ---------- */
 
-function arrange() {
-  const groups = companies.map(company => ({ company, own: jobs.filter(j => j.company_id === company.id) }));
-  // Every job gets a slot on the outer circle, and so does a company without jobs.
-  const slots = groups.reduce((sum, g) => sum + Math.max(1, g.own.length), 0);
-  const outer = Math.max(580, slots * 290 / (2 * Math.PI));    // large enough that nothing overlaps
-  const inner = Math.max(310, outer * 0.5);
-  const point = (slot, radius) => {
-    const angle = 2 * Math.PI * slot / slots - Math.PI / 2;
-    return { x: radius * Math.cos(angle), y: radius * Math.sin(angle) };
-  };
+const GRID = 24;    // distance between the dots, frames snap to them
+const GAP = 2 * GRID;
 
-  let slot = 0;
-  for (const { company, own } of groups) {
-    const count = Math.max(1, own.length);
-    const calculated = point(slot + (count - 1) / 2, inner);    // centered in front of its jobs
+/** Fills columns from the left: every frame goes to the column that is the shortest so far. */
+function arrange() {
+  if (!companies.length) return;
+  const width = companies[0].button.offsetWidth;
+  const area = companies.reduce((sum, c) => sum + (width + GAP) * (c.button.offsetHeight + GAP), 0);
+  const count = Math.max(1, Math.round(Math.sqrt(area * 1.6) / (width + GAP)));    // about as wide as a screen
+  const heights = Array(Math.min(count, companies.length)).fill(0);
+  // In the order they were added, so that a new company does not push the others around
+  for (const company of [...companies].sort((a, b) => a.id - b.id)) {
+    const column = heights.indexOf(Math.min(...heights));
+    const calculated = { x: column * (width + GAP), y: heights[column] };
+    // Moved frames keep their column slot, otherwise all others would jump after every move
+    heights[column] += Math.ceil((company.button.offsetHeight + GAP) / GRID) * GRID;
     company.place = company.x == null ? calculated : { x: company.x, y: company.y };
-    own.forEach((job, i) => {
-      const target = point(slot + i, outer);
-      // Jobs you have not moved follow when you move their company.
-      job.place = job.x == null
-        ? { x: company.place.x + target.x - calculated.x, y: company.place.y + target.y - calculated.y }
-        : { x: job.x, y: job.y };
-    });
-    slot += count;
   }
 }
 
@@ -75,90 +69,97 @@ function element(tag, className, text) {
   return node;
 }
 
-/** Creates one button and one line for every company and job. */
+/** Creates one frame for every company with a card for each of its jobs. */
 function build() {
-  world.querySelectorAll(".node").forEach(node => node.remove());
-  lines.replaceChildren();
-  world.append(element("div", "node center", "Internship"));
-  for (const entry of [...companies, ...jobs]) {
-    const isCompany = companies.includes(entry);
-    entry.line = document.createElementNS("http://www.w3.org/2000/svg", "path");
-    lines.append(entry.line);
-    if (isCompany) {
-      entry.button = element("button", "node company", entry.name);
-    } else {
-      entry.button = element("button", `node job ${entry.status}`, "");
-      entry.button.append(element("b", "", entry.title), element("span", "", shortStatus(entry)));
+  world.replaceChildren();
+  for (const company of companies) {
+    company.button = element("section", "frame", "");
+    const name = element("button", "name", company.name);
+    name.addEventListener("click", () => showDetails(company));
+    company.button.append(name);
+    for (const job of jobs.filter(j => j.company_id === company.id)) {
+      job.button = element("button", `job ${job.status}`, "");
+      job.button.append(element("b", "", job.title), element("span", "", shortStatus(job)));
+      job.button.addEventListener("click", () => showDetails(job));
+      acceptFiles(job.button, files => showUpload(job, files));
+      company.button.append(job.button);
     }
-    entry.address = `/api/${isCompany ? "companies" : "jobs"}/${entry.id}/position`;
-    makeMovable(entry);
-    if (!isCompany) acceptFiles(entry.button, entry);
-    entry.button.addEventListener("click", () => showDetails(entry));
-    world.append(entry.button);
+    makeMovable(company);
+    world.append(company.button);
   }
 }
 
-/** Puts everything in its place. Runs on every mouse move, so it creates nothing new. */
+/** Puts every frame in its place. */
 function place() {
   arrange();
-  const connect = (line, a, b) => line.setAttribute("d", `M${a.x} ${a.y}L${b.x} ${b.y}`);
-  for (const entry of [...companies, ...jobs]) {
-    entry.button.style.left = `${entry.place.x}px`;
-    entry.button.style.top = `${entry.place.y}px`;
+  for (const { button, place } of companies) {
+    button.style.left = `${place.x}px`;
+    button.style.top = `${place.y}px`;
   }
-  companies.forEach(c => connect(c.line, { x: 0, y: 0 }, c.place));
-  jobs.forEach(j => connect(j.line, companies.find(c => c.id === j.company_id).place, j.place));
 }
 
-/* ---------- Moving cards ---------- */
+/* ---------- Moving frames ---------- */
 
-function makeMovable(entry) {
-  const button = entry.button;
-  let start = null;
+const snap = value => Math.round(value / GRID) * GRID;
+
+/** You can grab a frame anywhere, also on a card. A short click still opens what is under the mouse. */
+function makeMovable(company) {
+  const frame = company.button;
   let dragged = false;
 
-  button.addEventListener("pointerdown", e => {
-    if (e.button !== 0) return;
-    e.stopPropagation();    // otherwise the whole map would move as well
-    button.setPointerCapture(e.pointerId);
-    start = { mouseX: e.clientX, mouseY: e.clientY, place: entry.place, x: entry.x, y: entry.y };
+  frame.addEventListener("pointerdown", down => {
+    if (down.button !== 0) return;
+    down.stopPropagation();    // otherwise the whole board would move as well
+    const { place: from, x, y } = company;
+    const moveBack = () => { company.x = x; company.y = y; place(); };
     dragged = false;
-  });
-  button.addEventListener("pointermove", e => {
-    if (!start) return;
-    const dx = e.clientX - start.mouseX, dy = e.clientY - start.mouseY;
-    if (!dragged && Math.hypot(dx, dy) < 6) return;    // a small tremble is still a click
-    dragged = true;
-    entry.x = start.place.x + dx / view.zoom;
-    entry.y = start.place.y + dy / view.zoom;
-    place();
-  });
-  button.addEventListener("pointerup", async () => {
-    const before = start;
-    start = null;
-    if (!before || !dragged) return;
-    try {
-      await request(entry.address, "PUT", { x: entry.x, y: entry.y });
-      message.textContent = "";
-    } catch {
-      entry.x = before.x;    // not saved, so do not pretend it was
-      entry.y = before.y;
+
+    // Listen on the whole window, because a fast mouse leaves the frame. "end" switches all three off again
+    const end = new AbortController();
+    const listen = (type, react) => addEventListener(type, e => {
+      if (e.pointerId === down.pointerId) react(e);
+    }, { signal: end.signal });
+
+    listen("pointermove", e => {
+      const dx = e.clientX - down.clientX, dy = e.clientY - down.clientY;
+      if (!dragged && Math.hypot(dx, dy) < 6) return;    // a small tremble is still a click
+      dragged = true;
+      frame.classList.add("dragged");
+      company.x = snap(from.x + dx / view.zoom);
+      company.y = snap(from.y + dy / view.zoom);
       place();
-      message.textContent = "The position was not saved. Is the server still running?";
-    }
+    });
+    listen("pointercancel", () => {
+      end.abort();
+      frame.classList.remove("dragged");
+      moveBack();
+    });
+    listen("pointerup", async () => {
+      end.abort();
+      frame.classList.remove("dragged");
+      if (!dragged) return;
+      setTimeout(() => { dragged = false; });    // after the click that the browser reports now
+      try {
+        await request(`/api/companies/${company.id}/position`, "PUT", { x: company.x, y: company.y });
+        message.textContent = "";
+      } catch {
+        moveBack();    // not saved, so do not pretend it was
+        message.textContent = "The position was not saved. Is the server still running?";
+      }
+    });
   });
-  button.addEventListener("pointercancel", () => {
-    if (start && dragged) { entry.x = start.x; entry.y = start.y; place(); }
-    start = null;
-  });
-  // After dragging, the browser also reports a click. We catch it here.
-  button.addEventListener("click", e => { if (dragged) { e.stopImmediatePropagation(); dragged = false; } });
+  // After dragging, the browser also reports a click. We catch it before it reaches a card.
+  frame.addEventListener("click", e => { if (dragged) e.stopPropagation(); }, true);
 }
 
 /* ---------- Moving and zooming the view ---------- */
 
 function applyView() {
   world.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.zoom})`;
+  // The dots move and zoom with the board. Zoomed out, only every fourth one is left
+  const dots = GRID * view.zoom * (view.zoom < 0.5 ? 4 : 1);
+  map.style.backgroundSize = `${dots}px ${dots}px`;
+  map.style.backgroundPosition = `${view.x - dots / 2}px ${view.y - dots / 2}px`;
 }
 
 function zoomBy(factor, mouseX, mouseY) {
@@ -169,11 +170,12 @@ function zoomBy(factor, mouseX, mouseY) {
 }
 
 function showAll() {
-  const places = [{ x: 0, y: 0 }, ...companies.map(c => c.place), ...jobs.map(j => j.place)];
-  const xs = places.map(p => p.x), ys = places.map(p => p.y);
-  const left = Math.min(...xs) - 160, right = Math.max(...xs) + 160;
-  const top = Math.min(...ys) - 90, bottom = Math.max(...ys) + 90;
-  const header = 70;    // room for the title
+  if (!companies.length) return;
+  const left = Math.min(...companies.map(c => c.place.x)) - GAP;
+  const top = Math.min(...companies.map(c => c.place.y)) - GAP;
+  const right = Math.max(...companies.map(c => c.place.x + c.button.offsetWidth)) + GAP;
+  const bottom = Math.max(...companies.map(c => c.place.y + c.button.offsetHeight)) + GAP;
+  const header = 76;    // room for the title
   const zoom = Math.min(1.2, innerWidth / (right - left), (innerHeight - header) / (bottom - top));
   view = {
     x: innerWidth / 2 - (left + right) / 2 * zoom,
@@ -285,11 +287,19 @@ function showDetails(entry) {
     }
     details.append(statusSelect(entry), undoRedoButtons(entry));
     details.append(element("h3", "", "Documents"));
+    const pages = element("div", "pages", "");
     for (const [kind, label] of Object.entries(KIND)) {
       const versions = entry.documents.filter(doc => doc.kind === kind);    // the server sends the newest first
-      if (versions.length) details.append(element("h4", "", label), ...versions.map(documentRow));
+      if (!versions.length) continue;
+      const column = element("section", "", "");
+      column.append(element("h4", "", label), ...versions.map((doc, i) => documentCard(entry, doc, i, versions.length)));
+      pages.append(column);
     }
-    details.append(uploadArea(entry));
+    details.append(pages);
+    details.append(uploadArea(files => showUpload(entry, files)));
+    if (sharedDocuments.length) {
+      details.append(element("h3", "", "Shared documents"), ...sharedDocuments.map(doc => includedRow(entry, doc)));
+    }
     for (const [title, text] of [
       ["Why it fits", entry.fit], ["Drawback", entry.drawback], ["Note", entry.note], ["Job description", entry.description],
     ]) {
@@ -398,36 +408,89 @@ function showJobForm(job) {
 
 /* ---------- Adding documents ---------- */
 
-function documentRow(doc) {
-  const row = element("div", "document", "");
-  row.classList.toggle("sent", Boolean(doc.sent));
-  const link = element("a", "", doc.path.split("/").pop());
-  link.href = `/documents/${doc.id}`;
-  link.target = "_blank";
-  const added = element("span", "", doc.added_on ? `Added ${formatDate(doc.added_on)}` : "Date unknown");
+const fileName = doc => doc.path.split("/").pop();
 
-  const box = Object.assign(document.createElement("input"), { type: "checkbox", checked: Boolean(doc.sent) });
-  const label = element("label", "", "Sent");
-  label.prepend(box);
-  box.addEventListener("change", async () => {
-    box.disabled = true;
-    try {
-      await request(`/api/documents/${doc.id}/sent`, "PUT", { sent: box.checked });
-      doc.sent = box.checked;
-      message.textContent = "";
-    } catch {
-      box.checked = Boolean(doc.sent);    // not saved, so do not pretend it was
-      message.textContent = "The mark was not saved. Is the server still running?";
-    }
-    row.classList.toggle("sent", box.checked);
-    box.disabled = false;
-  });
-  row.append(link, added, label);
+/** File name with a link and the date it was added. */
+function fileRow(doc, address) {
+  const row = element("div", "document", "");
+  const link = element("a", "", fileName(doc));
+  link.href = `${address}/${doc.id}`;
+  link.target = "_blank";
+  row.append(link, element("span", "", doc.added_on ? `Added ${formatDate(doc.added_on)}` : "Date unknown"));
   return row;
 }
 
+/** Adds a checkbox to the row. save(checked) sends the change to the server. */
+function addCheckbox(row, text, checked, save) {
+  const box = Object.assign(document.createElement("input"), { type: "checkbox", checked });
+  const label = element("label", "", text);
+  label.prepend(box);
+  row.append(label);
+  row.classList.toggle("ticked", checked);
+  box.addEventListener("change", async () => {
+    box.disabled = true;
+    try {
+      await save(box.checked);
+      message.textContent = "";
+    } catch {
+      box.checked = !box.checked;    // not saved, so do not pretend it was
+      message.textContent = "The mark was not saved. Is the server still running?";
+    }
+    row.classList.toggle("ticked", box.checked);
+    box.disabled = false;
+  });
+  return row;
+}
+
+/** A document with its first page. The newest version is large, older ones are small below it. */
+function documentCard(job, doc, index, count) {
+  const row = fileRow(doc, "/documents");
+  row.classList.add("page");
+  row.classList.toggle("older", index > 0);
+  const link = row.querySelector("a");
+  link.title = fileName(doc);
+  link.textContent = "";
+  const picture = Object.assign(document.createElement("img"), { src: `/documents/${doc.id}/preview`, alt: "" });
+  picture.addEventListener("error", () => picture.replaceWith(element("i", "", "No preview")));
+  link.append(picture, fileName(doc));
+  if (count > 1) {
+    // The oldest version is A, so a letter never changes when a newer version is added
+    const letter = String.fromCharCode(65 + count - 1 - index);
+    row.prepend(element("strong", "", index === 0 ? `Version ${letter}, newest` : `Version ${letter}`));
+  }
+  addCheckbox(row, "Sent", Boolean(doc.sent), async sent => {
+    await request(`/api/documents/${doc.id}/sent`, "PUT", { sent });
+    doc.sent = sent;
+  });
+  const remove = element("button", "", "Remove");
+  remove.addEventListener("click", async () => {
+    remove.disabled = true;
+    try {
+      await request(`/api/documents/${doc.id}`, "DELETE");
+    } catch {
+      remove.disabled = false;
+      message.textContent = "The document was not removed. Is the server still running?";
+      return;
+    }
+    await load();
+    showDetails(jobs.find(j => j.id === job.id));
+    message.textContent = `“${fileName(doc)}” is in the trash. You can restore it there.`;
+  });
+  row.append(remove);
+  return row;
+}
+
+/** A shared document inside a job. The tick belongs to this job only. */
+function includedRow(job, doc) {
+  const ticked = job.shared_documents.includes(doc.id);
+  return addCheckbox(fileRow(doc, "/shared-documents"), "Included", ticked, async included => {
+    await request(`/api/jobs/${job.id}/shared-documents/${doc.id}`, "PUT", { included });
+    job.shared_documents = job.shared_documents.filter(id => id !== doc.id).concat(included ? doc.id : []);
+  });
+}
+
 /** Makes an element react to files that are dragged onto it. */
-function acceptFiles(target, job) {
+function acceptFiles(target, onFiles) {
   const mark = on => target.classList.toggle("drop", on);
   target.addEventListener("dragover", e => {
     if (!e.dataTransfer.types.includes("Files")) return;
@@ -438,16 +501,16 @@ function acceptFiles(target, job) {
   target.addEventListener("drop", e => {
     e.preventDefault();
     mark(false);
-    showUpload(job, [...e.dataTransfer.files]);
+    onFiles([...e.dataTransfer.files]);
   });
 }
 
-function uploadArea(job) {
+function uploadArea(onFiles) {
   const area = element("label", "upload", "Drop PDFs here or click to choose");
   const input = Object.assign(document.createElement("input"), { type: "file", accept: "application/pdf", multiple: true });
-  input.addEventListener("change", () => showUpload(job, [...input.files]));
+  input.addEventListener("change", () => onFiles([...input.files]));
   area.append(input);
-  acceptFiles(area, job);
+  acceptFiles(area, onFiles);
   return area;
 }
 
@@ -458,10 +521,15 @@ function guessKind(name) {
   return "certificate";
 }
 
-/** Asks what each file is, then sends them one after the other. */
-function showUpload(job, files) {
+function onlyPdfs(files) {
   const pdfs = files.filter(f => f.name.toLowerCase().endsWith(".pdf"));
   message.textContent = pdfs.length < files.length ? "Only PDF files are possible, the others were left out." : "";
+  return pdfs;
+}
+
+/** Asks what each file is, then sends them one after the other. */
+function showUpload(job, files) {
+  const pdfs = onlyPdfs(files);
   if (!pdfs.length) return;
 
   closeDetails();
@@ -512,6 +580,43 @@ function showUpload(job, files) {
 addEventListener("dragover", e => e.preventDefault());
 addEventListener("drop", e => e.preventDefault());
 
+/* ---------- Shared documents ---------- */
+
+function showSharedDocuments() {
+  closeDetails();
+  const close = element("button", "close", "Close");
+  close.addEventListener("click", closeDetails);
+  details.replaceChildren(
+    close,
+    element("h2", "", "Shared documents"),
+    element("p", "", "Grades, enrollment and other proofs. Each file is stored once. Open a job to tick what you included there."),
+    ...sharedDocuments.map(doc => {
+      const count = jobs.filter(job => job.shared_documents.includes(doc.id)).length;
+      const row = fileRow(doc, "/shared-documents");
+      row.append(element("em", "", `${count} ${count === 1 ? "job" : "jobs"}`));
+      return row;
+    }),
+    uploadArea(uploadShared),
+  );
+  details.hidden = false;
+  details.scrollTop = 0;
+}
+
+async function uploadShared(files) {
+  let failed = "";
+  for (const file of onlyPdfs(files)) {
+    try {
+      await request(`/api/shared-documents?${new URLSearchParams({ name: file.name })}`, "POST", file);
+    } catch {
+      failed = file.name;
+      break;
+    }
+  }
+  if (failed) message.textContent = `“${failed}” was not saved. Is it a PDF under 25 MB, and is the server still running?`;
+  try { await load(); } catch { return; }    // the message above already says what is wrong
+  showSharedDocuments();
+}
+
 /* ---------- Trash ---------- */
 
 /** No question first: the job can be restored. */
@@ -531,42 +636,47 @@ function showTrash() {
   const close = element("button", "close", "Close");
   close.addEventListener("click", closeDetails);
   details.replaceChildren(close, element("h2", "", "Trash"));
-  if (!trash.length) details.append(element("p", "", "The trash is empty."));
-
-  for (const job of trash) {
-    const row = element("section", "trashed", "");
-    const days = Math.max(0, job.days_left);
-    const restore = element("button", "", "Restore");
-    const remove = element("button", "danger", "Delete for good");
-    const act = async (address, method) => {
-      restore.disabled = remove.disabled = true;
-      try {
-        await request(address, method);
-        await load();
-        message.textContent = "";
-        showTrash();
-      } catch {
-        restore.disabled = remove.disabled = false;
-        message.textContent = "That did not work. Is the server still running?";
-      }
-    };
-    restore.addEventListener("click", () => act(`/api/trash/${job.id}/restore`, "POST"));
-    remove.addEventListener("click", () => {
-      if (confirm(`Delete “${job.title}” for good? This cannot be undone.`)) act(`/api/trash/${job.id}`, "DELETE");
-    });
-    row.append(
-      element("b", "", job.title),
-      element("p", "", `${job.company}, ${days} ${days === 1 ? "day" : "days"} left`),
-      restore, remove,
-    );
-    details.append(row);
+  if (!trash.jobs.length && !trash.documents.length) details.append(element("p", "", "The trash is empty."));
+  if (trash.jobs.length) {
+    details.append(element("h3", "", "Jobs"), ...trash.jobs.map(job =>
+      trashRow(job.title, job.company, job.days_left, `/api/trash/jobs/${job.id}`)));
+  }
+  if (trash.documents.length) {
+    details.append(element("h3", "", "Documents"), ...trash.documents.map(doc =>
+      trashRow(fileName(doc), `${doc.company}: ${doc.job}`, doc.days_left, `/api/trash/documents/${doc.id}`)));
   }
   details.hidden = false;
   details.scrollTop = 0;
 }
 
+function trashRow(name, origin, daysLeft, address) {
+  const row = element("section", "trashed", "");
+  const days = Math.max(0, daysLeft);
+  const restore = element("button", "", "Restore");
+  const remove = element("button", "danger", "Delete for good");
+  const act = async (target, method) => {
+    restore.disabled = remove.disabled = true;
+    try {
+      await request(target, method);
+      await load();
+      message.textContent = "";
+      showTrash();
+    } catch {
+      restore.disabled = remove.disabled = false;
+      message.textContent = "That did not work. Is the server still running?";
+    }
+  };
+  restore.addEventListener("click", () => act(`${address}/restore`, "POST"));
+  remove.addEventListener("click", () => {
+    if (confirm(`Delete “${name}” for good? This cannot be undone.`)) act(address, "DELETE");
+  });
+  row.append(element("b", "", name), element("p", "", `${origin}, ${days} ${days === 1 ? "day" : "days"} left`), restore, remove);
+  return row;
+}
+
 /* ---------- Start ---------- */
 
+document.getElementById("open-shared").addEventListener("click", showSharedDocuments);
 document.getElementById("open-trash").addEventListener("click", showTrash);
 
 document.getElementById("add-job").addEventListener("click", () => showJobForm());
@@ -585,4 +695,5 @@ document.getElementById("rearrange").addEventListener("click", async () => {
 });
 addEventListener("keydown", e => { if (e.key === "Escape") closeDetails(); });
 
-load().then(showAll).catch(() => { message.textContent = "The data could not be loaded."; });
+// The height of a frame depends on the font, so arrange once more when it has arrived
+load().then(() => document.fonts.ready).then(() => { place(); showAll(); }).catch(() => { message.textContent = "The data could not be loaded."; });

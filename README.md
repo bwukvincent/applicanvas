@@ -1,8 +1,10 @@
 # Application Map
 
-A local app that shows job applications as a map: companies, jobs, status history and the documents
+A local app that shows job applications on a whiteboard: companies, jobs, status history and the documents
 that belong to them. Facts are stored in SQLite, PDFs stay normal files in a folder, and a small
 FastAPI server delivers both to the browser. All companies in `sample_data/` are invented.
+
+The first page of every PDF is drawn as a preview with pypdfium2.
 
 Requires Python 3.11 or newer.
 
@@ -15,9 +17,11 @@ Requires Python 3.11 or newer.
     python3 check.py     # report missing files
 
 `server.py` and `check.py` accept another data folder as an argument. Keep real applications in a
-folder outside this repo. PDFs you drop onto a job are copied into that folder.
+folder outside this repo. PDFs you drop onto a job are copied into that folder. Documents for many jobs, such as
+grades, are stored once under "Shared documents" and ticked for every job that got them.
 
-The map lives in `map/`. It arranges companies and jobs by itself until you move them.
+The whiteboard lives in `map/`. Every company is a frame with its jobs inside. The frames arrange themselves until
+you move them.
 The Archivo typeface is licensed under the SIL Open Font License (`map/fonts/LICENSE.txt`).
 
 The code was written by Claude. The design decisions are mine.

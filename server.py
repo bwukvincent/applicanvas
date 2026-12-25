@@ -9,44 +9,56 @@ from datetime import date, timedelta
 from pathlib import Path
 
 import uvicorn
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl, field_validator
+from pypdfium2 import PdfiumError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from database import (
     add_document,
     add_job,
+    add_shared_document,
     add_status,
     all_companies,
     all_jobs,
+    all_shared_documents,
+    any_path_of,
     connect,
+    delete_document_for_good,
     delete_for_good,
+    delete_old_documents,
     document_by_id,
     documents_of,
     empty_old_trash,
     find_or_add_company,
     forget_positions,
     history_of,
+    include_shared_document,
     job_names,
     mark_document,
     move_company,
-    move_job,
     next_redo,
     prepare,
     redo_status,
+    restore_document,
     restore_job,
+    shared_document_by_id,
+    shared_documents_of,
+    trash_document,
     trash_job,
+    trashed_documents,
     trashed_jobs,
     undo_status,
     update_job,
 )
 from files import new_job_folder, save_pdf
+from preview import first_page
 
 FOLDER = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).parent / "sample_data"
 MAX_PDF_BYTES = 25 * 1024 * 1024
-TRASH_DAYS = 30    # after this many days a deleted job is gone for good
+TRASH_DAYS = 30    # after this many days a deleted job or document is gone for good
 
 app = FastAPI(title="Application Map")
 # Only accept requests addressed to this computer, not through foreign web addresses that point here
@@ -65,6 +77,10 @@ class StatusChange(BaseModel):
 
 class SentMark(BaseModel):
     sent: bool
+
+
+class IncludedMark(BaseModel):
+    included: bool
 
 
 class JobFacts(BaseModel):
@@ -109,6 +125,7 @@ def list_jobs():
                 **dict(job),
                 "redo": next_redo(db, job["id"]),    # null if there is nothing to redo
                 "documents": [dict(d) for d in documents_of(db, job["id"])],
+                "shared_documents": shared_documents_of(db, job["id"]),    # only the IDs
                 "history": [dict(change) for change in history_of(db, job["id"])],
             }
             for job in all_jobs(db)
@@ -143,31 +160,62 @@ def move_to_trash(job_id: int):
 
 @app.get("/api/trash")
 def list_trash():
-    """The jobs in the trash, each with the days that are left to restore it."""
+    """Everything in the trash, each entry with the days that are left to restore it."""
+    def with_days_left(row):
+        return {**dict(row), "days_left": TRASH_DAYS - (date.today() - date.fromisoformat(row["deleted_on"])).days}
+
     with closing(connect(FOLDER)) as db:
-        return [
-            {**dict(job), "days_left": TRASH_DAYS - (date.today() - date.fromisoformat(job["deleted_on"])).days}
-            for job in trashed_jobs(db)
-        ]
+        return {
+            "jobs": [with_days_left(job) for job in trashed_jobs(db)],
+            "documents": [with_days_left(document) for document in trashed_documents(db)],
+        }
 
 
-@app.post("/api/trash/{job_id}/restore", status_code=204)
+@app.post("/api/trash/jobs/{job_id}/restore", status_code=204)
 def restore_from_trash(job_id: int):
     with closing(connect(FOLDER)) as db, db:
         if not restore_job(db, job_id):
             raise HTTPException(404, "This job is not in the trash.")
 
 
-@app.delete("/api/trash/{job_id}", status_code=204)
+@app.delete("/api/trash/jobs/{job_id}", status_code=204)
 def delete_from_trash(job_id: int):
     with closing(connect(FOLDER)) as db, db:
         if not delete_for_good(db, job_id):
             raise HTTPException(404, "This job is not in the trash.")
 
 
-@app.post("/api/jobs/{job_id}/documents", status_code=201)
-async def upload_document(job_id: int, kind: str, name: str, request: Request):
-    """Saves a copy of a PDF. The body of the request is the file itself."""
+@app.delete("/api/documents/{document_id}", status_code=204)
+def move_document_to_trash(document_id: int):
+    with closing(connect(FOLDER)) as db, db:
+        if not trash_document(db, document_id, date.today().isoformat()):
+            raise HTTPException(404, "This document does not exist.")
+
+
+@app.post("/api/trash/documents/{document_id}/restore", status_code=204)
+def restore_document_from_trash(document_id: int):
+    with closing(connect(FOLDER)) as db, db:
+        if not restore_document(db, document_id):
+            raise HTTPException(404, "This document is not in the trash.")
+
+
+@app.delete("/api/trash/documents/{document_id}", status_code=204)
+def delete_document_from_trash(document_id: int):
+    with closing(connect(FOLDER)) as db:
+        with db:
+            path = delete_document_for_good(db, document_id)
+    if path is None:
+        raise HTTPException(404, "This document is not in the trash.")
+    delete_file(path)
+
+
+def delete_file(path):
+    """Runs after the entry is gone. The other way round, an error would leave an entry without a file."""
+    (FOLDER / path).unlink(missing_ok=True)    # you may have deleted it in Finder already
+
+
+async def read_pdf(request):
+    """The body of the request is the file itself. Rejects everything that is not a PDF."""
     # Other websites cannot send this type here without asking the browser first, and it says no
     if request.headers.get("content-type") != "application/pdf":
         raise HTTPException(415, "Only PDF files are possible.")
@@ -176,13 +224,37 @@ async def upload_document(job_id: int, kind: str, name: str, request: Request):
     data = await request.body()
     if not data.startswith(b"%PDF-"):    # the name alone proves nothing, the content does
         raise HTTPException(415, "This file is not a PDF.")
+    return data
 
+
+def file_of(document):
+    """The path comes from the database, never from the address."""
+    if document is None:
+        raise HTTPException(404, "This document does not exist.")
+    file = FOLDER / document["path"]
+    if not file.is_file():
+        raise HTTPException(404, f"The file is missing in the folder: {document['path']}")
+    return file
+
+
+def send_pdf(document):
+    return FileResponse(
+        file_of(document),
+        content_disposition_type="inline",       # show it instead of downloading it
+        headers={"Cache-Control": "no-cache"},    # always check for a newer version, you may have edited the file
+    )
+
+
+@app.post("/api/jobs/{job_id}/documents", status_code=201)
+async def upload_document(job_id: int, kind: str, name: str, request: Request):
+    """Saves a copy of a PDF in the folder of the job."""
+    data = await read_pdf(request)
     with closing(connect(FOLDER)) as db:
         job = job_names(db, job_id)
         if job is None:
             raise HTTPException(404, "This job does not exist.")
-        existing = documents_of(db, job_id)
-        folder = (FOLDER / existing[0]["path"]).parent if existing else None
+        known_path = any_path_of(db, job_id)
+        folder = (FOLDER / known_path).parent if known_path else None
         if folder is None or not folder.is_dir():
             folder = new_job_folder(FOLDER, job["company"], job["title"])
         path = save_pdf(folder, name, data)
@@ -205,19 +277,55 @@ def mark_as_sent(document_id: int, mark: SentMark):
 
 @app.get("/documents/{document_id}")
 def show_document(document_id: int):
-    """The PDF for a document ID. The path comes from the database, never from the address."""
     with closing(connect(FOLDER)) as db:
         document = document_by_id(db, document_id)
-    if document is None:
-        raise HTTPException(404, "This document does not exist.")
-    file = FOLDER / document["path"]
-    if not file.is_file():
-        raise HTTPException(404, f"The file is missing in the folder: {document['path']}")
-    return FileResponse(
-        file,
-        content_disposition_type="inline",       # show it instead of downloading it
-        headers={"Cache-Control": "no-cache"},    # always check for a newer version, you may have edited the file
-    )
+    return send_pdf(document)
+
+
+@app.get("/documents/{document_id}/preview")
+def show_preview(document_id: int):
+    """The first page as a picture. It is drawn anew each time, so it always shows the current file."""
+    with closing(connect(FOLDER)) as db:
+        document = document_by_id(db, document_id)
+    try:
+        picture = first_page(file_of(document))
+    except PdfiumError:
+        raise HTTPException(415, "This PDF cannot be drawn.")
+    return Response(picture, media_type="image/png", headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/api/shared-documents")
+def list_shared_documents():
+    with closing(connect(FOLDER)) as db:
+        return [dict(document) for document in all_shared_documents(db)]
+
+
+@app.post("/api/shared-documents", status_code=201)
+async def upload_shared_document(name: str, request: Request):
+    """Saves a copy of a PDF that belongs to no single job."""
+    data = await read_pdf(request)
+    folder = FOLDER / "shared-documents"
+    folder.mkdir(exist_ok=True)
+    path = save_pdf(folder, name, data).relative_to(FOLDER).as_posix()
+    with closing(connect(FOLDER)) as db, db:
+        return {"id": add_shared_document(db, path, date.today().isoformat())}
+
+
+@app.get("/shared-documents/{document_id}")
+def show_shared_document(document_id: int):
+    with closing(connect(FOLDER)) as db:
+        document = shared_document_by_id(db, document_id)
+    return send_pdf(document)
+
+
+@app.put("/api/jobs/{job_id}/shared-documents/{document_id}", status_code=204)
+def mark_as_included(job_id: int, document_id: int, mark: IncludedMark):
+    with closing(connect(FOLDER)) as db:
+        try:
+            with db:
+                include_shared_document(db, job_id, document_id, mark.included)
+        except sqlite3.IntegrityError:    # one of the two foreign keys points to nothing
+            raise HTTPException(404, "This job or this document does not exist.")
 
 
 @app.put("/api/companies/{company_id}/position")
@@ -225,14 +333,6 @@ def update_company_position(company_id: int, position: Position):
     with closing(connect(FOLDER)) as db:
         if not move_company(db, company_id, position.x, position.y):
             raise HTTPException(404, "This company does not exist.")
-    return position
-
-
-@app.put("/api/jobs/{job_id}/position")
-def update_job_position(job_id: int, position: Position):
-    with closing(connect(FOLDER)) as db:
-        if not move_job(db, job_id, position.x, position.y):
-            raise HTTPException(404, "This job does not exist.")
     return position
 
 
@@ -278,6 +378,10 @@ if __name__ == "__main__":
         sys.exit(f"This folder does not exist: {FOLDER}")
     with closing(connect(FOLDER)) as db:
         prepare(db)
+        deleted_until = (date.today() - timedelta(days=TRASH_DAYS)).isoformat()
         with db:
-            empty_old_trash(db, (date.today() - timedelta(days=TRASH_DAYS)).isoformat())
+            old_paths = delete_old_documents(db, deleted_until)
+            empty_old_trash(db, deleted_until)
+    for old_path in old_paths:
+        delete_file(old_path)
     uvicorn.run(app, host="127.0.0.1", port=8000)    # 127.0.0.1: only this computer
