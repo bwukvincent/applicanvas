@@ -67,6 +67,50 @@ def update_job(db, job_id, facts):
     ).rowcount == 1
 
 
+def trash_job(db, job_id, today):
+    """Hides the job. Returns False if there is no such job on the map."""
+    return db.execute(
+        "UPDATE job SET deleted_on = ? WHERE id = ? AND deleted_on IS NULL", (today, job_id)
+    ).rowcount == 1
+
+
+def restore_job(db, job_id):
+    """Brings a job back from the trash, with its history, its documents and its place on the map."""
+    return db.execute(
+        "UPDATE job SET deleted_on = NULL WHERE id = ? AND deleted_on IS NOT NULL", (job_id,)
+    ).rowcount == 1
+
+
+def trashed_jobs(db):
+    return db.execute(
+        """
+        SELECT job.id, job.title, job.deleted_on, company.name AS company
+        FROM job JOIN company ON company.id = job.company_id
+        WHERE job.deleted_on IS NOT NULL
+        ORDER BY job.deleted_on DESC, job.id DESC
+        """
+    ).fetchall()
+
+
+def delete_for_good(db, job_id):
+    """Deletes a job, but only if it is in the trash. The PDFs stay in the folder, only their entries go."""
+    if not any(job["id"] == job_id for job in trashed_jobs(db)):
+        return False
+    # The foreign keys demand this order: first everything that points to the job, then the job itself
+    db.execute("DELETE FROM document WHERE job_id = ?", (job_id,))
+    db.execute("DELETE FROM status_change WHERE job_id = ?", (job_id,))
+    db.execute("DELETE FROM job WHERE id = ?", (job_id,))
+    db.execute("DELETE FROM company WHERE id NOT IN (SELECT company_id FROM job)")
+    return True
+
+
+def empty_old_trash(db, deleted_until):
+    """Deletes everything for good that went into the trash on this day or earlier."""
+    for job in trashed_jobs(db):
+        if job["deleted_on"] <= deleted_until:
+            delete_for_good(db, job["id"])
+
+
 def add_status(db, job_id, status, since):
     """Appends a status. As in any editor, a new change ends the chance to redo older ones."""
     db.execute("DELETE FROM status_change WHERE job_id = ? AND undone = 1", (job_id,))
@@ -102,16 +146,43 @@ def next_redo(db, job_id):
     ).fetchone()
 
 
-def add_document(db, job_id, kind, path):
-    db.execute("INSERT INTO document (job_id, kind, path) VALUES (?, ?, ?)", (job_id, kind, path))
+def add_document(db, job_id, kind, path, added_on, sent=False):
+    db.execute(
+        "INSERT INTO document (job_id, kind, path, added_on, sent) VALUES (?, ?, ?, ?, ?)",
+        (job_id, kind, path, added_on, sent),
+    )
+
+
+def mark_document(db, document_id, sent):
+    """Notes whether this version was sent. Returns False if the document does not exist."""
+    return db.execute("UPDATE document SET sent = ? WHERE id = ?", (sent, document_id)).rowcount == 1
+
+
+def job_names(db, job_id):
+    """Title and company of a job on the map, or None."""
+    return db.execute(
+        """
+        SELECT job.title, company.name AS company
+        FROM job JOIN company ON company.id = job.company_id
+        WHERE job.id = ? AND job.deleted_on IS NULL
+        """,
+        (job_id,),
+    ).fetchone()
 
 
 def all_companies(db):
-    return db.execute("SELECT * FROM company ORDER BY name").fetchall()
+    """Companies with at least one job on the map. If all jobs are in the trash, the company is hidden too."""
+    return db.execute(
+        """
+        SELECT * FROM company
+        WHERE id IN (SELECT company_id FROM job WHERE deleted_on IS NULL)
+        ORDER BY name
+        """
+    ).fetchall()
 
 
 def all_jobs(db):
-    """Every job, together with its company and its current status."""
+    """Every job that is not in the trash, together with its company and its current status."""
     return db.execute(
         """
         SELECT job.*, company.name AS company, company.note AS company_note, latest.status, latest.since
@@ -123,6 +194,7 @@ def all_jobs(db):
             ORDER BY since DESC, id DESC    -- latest first, on the same day the later entry wins
             LIMIT 1
         )
+        WHERE job.deleted_on IS NULL
         ORDER BY company.name, job.start_date
         """
     ).fetchall()
@@ -141,7 +213,10 @@ def history_of(db, job_id):
 
 
 def documents_of(db, job_id):
-    return db.execute("SELECT * FROM document WHERE job_id = ? ORDER BY kind", (job_id,)).fetchall()
+    """All documents of a job, sorted by kind, the newest of each kind first."""
+    return db.execute(
+        "SELECT * FROM document WHERE job_id = ? ORDER BY kind, added_on DESC, id DESC", (job_id,)
+    ).fetchall()
 
 
 def document_by_id(db, document_id):

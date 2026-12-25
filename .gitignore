@@ -5,3 +5,5 @@ data/
 __pycache__/
 .DS_Store
 CLAUDE.md
+# PDFs you drop onto a sample job while trying things out. The invented ones are already tracked.
+sample_data/**/*.pdf

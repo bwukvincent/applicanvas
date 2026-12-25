@@ -15,7 +15,7 @@ Requires Python 3.11 or newer.
     python3 check.py     # report missing files
 
 `server.py` and `check.py` accept another data folder as an argument. Keep real applications in a
-folder outside this repo.
+folder outside this repo. PDFs you drop onto a job are copied into that folder.
 
 The map lives in `map/`. It arranges companies and jobs by itself until you move them.
 The Archivo typeface is licensed under the SIL Open Font License (`map/fonts/LICENSE.txt`).

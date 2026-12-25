@@ -2,7 +2,7 @@ const STATUS = {
   idea: "Idea", ready: "Ready to send", sent: "Sent", interview: "Interview",
   offer: "Offer", rejected: "Rejected", paused: "Paused",
 };
-const KIND = { cover_letter: "cover letter", resume: "resume", certificate: "certificate" };
+const KIND = { cover_letter: "Cover letter", resume: "Resume", certificate: "Certificate" };
 
 const map = document.getElementById("map");
 const world = document.getElementById("world");
@@ -12,22 +12,27 @@ const message = document.getElementById("message");
 
 let companies = [];
 let jobs = [];
+let trash = [];
 let view = { x: 0, y: 0, zoom: 1 };    // which part of the map is visible
 
 /* ---------- Talking to the server ---------- */
 
 async function request(address, method = "GET", data) {
+  const isFile = data instanceof File;
   const response = await fetch(address, {
     method,
-    headers: data ? { "Content-Type": "application/json" } : {},
-    body: data ? JSON.stringify(data) : undefined,
+    headers: data ? { "Content-Type": isFile ? "application/pdf" : "application/json" } : {},
+    body: data && !isFile ? JSON.stringify(data) : data,
   });
   if (!response.ok) throw new Error(`${method} ${address}: ${response.status}`);
   return response.status === 204 ? null : response.json();
 }
 
 async function load() {
-  [companies, jobs] = await Promise.all([request("/api/companies"), request("/api/jobs")]);
+  [companies, jobs, trash] = await Promise.all(
+    ["/api/companies", "/api/jobs", "/api/trash"].map(address => request(address)),
+  );
+  document.getElementById("open-trash").textContent = trash.length ? `Trash (${trash.length})` : "Trash";
   build();
   place();
 }
@@ -87,6 +92,7 @@ function build() {
     }
     entry.address = `/api/${isCompany ? "companies" : "jobs"}/${entry.id}/position`;
     makeMovable(entry);
+    if (!isCompany) acceptFiles(entry.button, entry);
     entry.button.addEventListener("click", () => showDetails(entry));
     world.append(entry.button);
   }
@@ -254,7 +260,9 @@ function showDetails(entry) {
   if (jobs.includes(entry)) {
     const edit = element("button", "edit", "Edit");
     edit.addEventListener("click", () => showJobForm(entry));
-    details.append(edit);
+    const remove = element("button", "edit", "Delete");
+    remove.addEventListener("click", () => moveToTrash(entry));
+    details.append(edit, remove);
   }
   if (companies.includes(entry)) {
     details.append(element("h2", "", entry.name), element("p", "", entry.note ?? ""));
@@ -276,12 +284,12 @@ function showDetails(entry) {
       details.append(link);
     }
     details.append(statusSelect(entry), undoRedoButtons(entry));
-    for (const doc of entry.documents) {
-      const link = element("a", "", `Open ${KIND[doc.kind]}`);
-      link.href = `/documents/${doc.id}`;
-      link.target = "_blank";
-      details.append(link);
+    details.append(element("h3", "", "Documents"));
+    for (const [kind, label] of Object.entries(KIND)) {
+      const versions = entry.documents.filter(doc => doc.kind === kind);    // the server sends the newest first
+      if (versions.length) details.append(element("h4", "", label), ...versions.map(documentRow));
     }
+    details.append(uploadArea(entry));
     for (const [title, text] of [
       ["Why it fits", entry.fit], ["Drawback", entry.drawback], ["Note", entry.note], ["Job description", entry.description],
     ]) {
@@ -388,7 +396,178 @@ function showJobForm(job) {
   form.querySelector("input").focus();
 }
 
+/* ---------- Adding documents ---------- */
+
+function documentRow(doc) {
+  const row = element("div", "document", "");
+  row.classList.toggle("sent", Boolean(doc.sent));
+  const link = element("a", "", doc.path.split("/").pop());
+  link.href = `/documents/${doc.id}`;
+  link.target = "_blank";
+  const added = element("span", "", doc.added_on ? `Added ${formatDate(doc.added_on)}` : "Date unknown");
+
+  const box = Object.assign(document.createElement("input"), { type: "checkbox", checked: Boolean(doc.sent) });
+  const label = element("label", "", "Sent");
+  label.prepend(box);
+  box.addEventListener("change", async () => {
+    box.disabled = true;
+    try {
+      await request(`/api/documents/${doc.id}/sent`, "PUT", { sent: box.checked });
+      doc.sent = box.checked;
+      message.textContent = "";
+    } catch {
+      box.checked = Boolean(doc.sent);    // not saved, so do not pretend it was
+      message.textContent = "The mark was not saved. Is the server still running?";
+    }
+    row.classList.toggle("sent", box.checked);
+    box.disabled = false;
+  });
+  row.append(link, added, label);
+  return row;
+}
+
+/** Makes an element react to files that are dragged onto it. */
+function acceptFiles(target, job) {
+  const mark = on => target.classList.toggle("drop", on);
+  target.addEventListener("dragover", e => {
+    if (!e.dataTransfer.types.includes("Files")) return;
+    e.preventDefault();    // tells the browser: dropping is allowed here
+    mark(true);
+  });
+  target.addEventListener("dragleave", () => mark(false));
+  target.addEventListener("drop", e => {
+    e.preventDefault();
+    mark(false);
+    showUpload(job, [...e.dataTransfer.files]);
+  });
+}
+
+function uploadArea(job) {
+  const area = element("label", "upload", "Drop PDFs here or click to choose");
+  const input = Object.assign(document.createElement("input"), { type: "file", accept: "application/pdf", multiple: true });
+  input.addEventListener("change", () => showUpload(job, [...input.files]));
+  area.append(input);
+  acceptFiles(area, job);
+  return area;
+}
+
+/** A guess from the file name, in English and German. You can change it before saving. */
+function guessKind(name) {
+  if (/cover|letter|anschreiben|motivation/i.test(name)) return "cover_letter";
+  if (/resume|lebenslauf|(^|[^a-z])cv([^a-z]|$)/i.test(name)) return "resume";
+  return "certificate";
+}
+
+/** Asks what each file is, then sends them one after the other. */
+function showUpload(job, files) {
+  const pdfs = files.filter(f => f.name.toLowerCase().endsWith(".pdf"));
+  message.textContent = pdfs.length < files.length ? "Only PDF files are possible, the others were left out." : "";
+  if (!pdfs.length) return;
+
+  closeDetails();
+  job.button.classList.add("selected");
+  const form = element("form", "", "");
+  const save = element("button", "save", pdfs.length === 1 ? "Save document" : `Save ${pdfs.length} documents`);
+  const cancel = element("button", "close", "Cancel");
+  cancel.type = "button";
+  cancel.addEventListener("click", () => showDetails(job));
+  form.append(cancel, element("h2", "", `Add to “${job.title}”`));
+  const rows = pdfs.map(file => {
+    const select = document.createElement("select");
+    for (const [value, text] of Object.entries(KIND)) select.add(new Option(text, value));
+    select.value = guessKind(file.name);
+    const row = field(file.name, select);
+    form.append(row);
+    return { file, select, row };
+  });
+  form.append(save);
+
+  form.addEventListener("submit", async e => {
+    e.preventDefault();
+    save.disabled = true;
+    while (rows.length) {
+      const { file, select, row } = rows[0];
+      const query = new URLSearchParams({ kind: select.value, name: file.name });
+      try {
+        await request(`/api/jobs/${job.id}/documents?${query}`, "POST", file);
+      } catch {
+        save.disabled = false;    // what is already saved has left the list, so nothing is sent twice
+        message.textContent = `“${file.name}” was not saved. Is it a PDF under 25 MB, and is the server still running?`;
+        return;
+      }
+      rows.shift();
+      row.remove();
+    }
+    message.textContent = "";
+    await load();
+    showDetails(jobs.find(j => j.id === job.id));
+  });
+  details.replaceChildren(form);
+  details.hidden = false;
+  details.scrollTop = 0;
+  save.focus();
+}
+
+// A file dropped next to a job must not replace the whole page
+addEventListener("dragover", e => e.preventDefault());
+addEventListener("drop", e => e.preventDefault());
+
+/* ---------- Trash ---------- */
+
+/** No question first: the job can be restored. */
+async function moveToTrash(job) {
+  try {
+    await request(`/api/jobs/${job.id}`, "DELETE");
+    closeDetails();
+    await load();
+    message.textContent = `“${job.title}” is in the trash. You can restore it there.`;
+  } catch {
+    message.textContent = "The job was not deleted. Is the server still running?";
+  }
+}
+
+function showTrash() {
+  closeDetails();
+  const close = element("button", "close", "Close");
+  close.addEventListener("click", closeDetails);
+  details.replaceChildren(close, element("h2", "", "Trash"));
+  if (!trash.length) details.append(element("p", "", "The trash is empty."));
+
+  for (const job of trash) {
+    const row = element("section", "trashed", "");
+    const days = Math.max(0, job.days_left);
+    const restore = element("button", "", "Restore");
+    const remove = element("button", "danger", "Delete for good");
+    const act = async (address, method) => {
+      restore.disabled = remove.disabled = true;
+      try {
+        await request(address, method);
+        await load();
+        message.textContent = "";
+        showTrash();
+      } catch {
+        restore.disabled = remove.disabled = false;
+        message.textContent = "That did not work. Is the server still running?";
+      }
+    };
+    restore.addEventListener("click", () => act(`/api/trash/${job.id}/restore`, "POST"));
+    remove.addEventListener("click", () => {
+      if (confirm(`Delete “${job.title}” for good? This cannot be undone.`)) act(`/api/trash/${job.id}`, "DELETE");
+    });
+    row.append(
+      element("b", "", job.title),
+      element("p", "", `${job.company}, ${days} ${days === 1 ? "day" : "days"} left`),
+      restore, remove,
+    );
+    details.append(row);
+  }
+  details.hidden = false;
+  details.scrollTop = 0;
+}
+
 /* ---------- Start ---------- */
+
+document.getElementById("open-trash").addEventListener("click", showTrash);
 
 document.getElementById("add-job").addEventListener("click", () => showJobForm());
 

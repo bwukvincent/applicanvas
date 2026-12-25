@@ -5,37 +5,48 @@ Usage: python3 server.py [data folder]    default: sample_data
 import sqlite3
 import sys
 from contextlib import closing
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 import uvicorn
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl, field_validator
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from database import (
+    add_document,
     add_job,
     add_status,
     all_companies,
     all_jobs,
     connect,
+    delete_for_good,
     document_by_id,
     documents_of,
+    empty_old_trash,
     find_or_add_company,
     forget_positions,
     history_of,
+    job_names,
+    mark_document,
     move_company,
     move_job,
     next_redo,
     prepare,
     redo_status,
+    restore_job,
+    trash_job,
+    trashed_jobs,
     undo_status,
     update_job,
 )
+from files import new_job_folder, save_pdf
 
 FOLDER = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).parent / "sample_data"
+MAX_PDF_BYTES = 25 * 1024 * 1024
+TRASH_DAYS = 30    # after this many days a deleted job is gone for good
 
 app = FastAPI(title="Application Map")
 # Only accept requests addressed to this computer, not through foreign web addresses that point here
@@ -50,6 +61,10 @@ class Position(BaseModel):
 
 class StatusChange(BaseModel):
     status: str
+
+
+class SentMark(BaseModel):
+    sent: bool
 
 
 class JobFacts(BaseModel):
@@ -119,6 +134,75 @@ def edit_job(job_id: int, facts: JobFacts):
             raise HTTPException(404, "This job does not exist.")
 
 
+@app.delete("/api/jobs/{job_id}", status_code=204)
+def move_to_trash(job_id: int):
+    with closing(connect(FOLDER)) as db, db:
+        if not trash_job(db, job_id, date.today().isoformat()):
+            raise HTTPException(404, "This job does not exist.")
+
+
+@app.get("/api/trash")
+def list_trash():
+    """The jobs in the trash, each with the days that are left to restore it."""
+    with closing(connect(FOLDER)) as db:
+        return [
+            {**dict(job), "days_left": TRASH_DAYS - (date.today() - date.fromisoformat(job["deleted_on"])).days}
+            for job in trashed_jobs(db)
+        ]
+
+
+@app.post("/api/trash/{job_id}/restore", status_code=204)
+def restore_from_trash(job_id: int):
+    with closing(connect(FOLDER)) as db, db:
+        if not restore_job(db, job_id):
+            raise HTTPException(404, "This job is not in the trash.")
+
+
+@app.delete("/api/trash/{job_id}", status_code=204)
+def delete_from_trash(job_id: int):
+    with closing(connect(FOLDER)) as db, db:
+        if not delete_for_good(db, job_id):
+            raise HTTPException(404, "This job is not in the trash.")
+
+
+@app.post("/api/jobs/{job_id}/documents", status_code=201)
+async def upload_document(job_id: int, kind: str, name: str, request: Request):
+    """Saves a copy of a PDF. The body of the request is the file itself."""
+    # Other websites cannot send this type here without asking the browser first, and it says no
+    if request.headers.get("content-type") != "application/pdf":
+        raise HTTPException(415, "Only PDF files are possible.")
+    if int(request.headers.get("content-length", 0)) > MAX_PDF_BYTES:
+        raise HTTPException(413, "The file is larger than 25 MB.")
+    data = await request.body()
+    if not data.startswith(b"%PDF-"):    # the name alone proves nothing, the content does
+        raise HTTPException(415, "This file is not a PDF.")
+
+    with closing(connect(FOLDER)) as db:
+        job = job_names(db, job_id)
+        if job is None:
+            raise HTTPException(404, "This job does not exist.")
+        existing = documents_of(db, job_id)
+        folder = (FOLDER / existing[0]["path"]).parent if existing else None
+        if folder is None or not folder.is_dir():
+            folder = new_job_folder(FOLDER, job["company"], job["title"])
+        path = save_pdf(folder, name, data)
+        # A folder knows no transaction. So first the file, then the entry, and if that fails the copy goes again
+        try:
+            with db:
+                add_document(db, job_id, kind, path.relative_to(FOLDER).as_posix(), date.today().isoformat())
+        except sqlite3.IntegrityError:
+            path.unlink()
+            raise HTTPException(422, "This kind of document does not exist.")
+    return {"path": path.relative_to(FOLDER).as_posix()}
+
+
+@app.put("/api/documents/{document_id}/sent", status_code=204)
+def mark_as_sent(document_id: int, mark: SentMark):
+    with closing(connect(FOLDER)) as db, db:
+        if not mark_document(db, document_id, mark.sent):
+            raise HTTPException(404, "This document does not exist.")
+
+
 @app.get("/documents/{document_id}")
 def show_document(document_id: int):
     """The PDF for a document ID. The path comes from the database, never from the address."""
@@ -129,7 +213,11 @@ def show_document(document_id: int):
     file = FOLDER / document["path"]
     if not file.is_file():
         raise HTTPException(404, f"The file is missing in the folder: {document['path']}")
-    return FileResponse(file, content_disposition_type="inline")    # show it instead of downloading it
+    return FileResponse(
+        file,
+        content_disposition_type="inline",       # show it instead of downloading it
+        headers={"Cache-Control": "no-cache"},    # always check for a newer version, you may have edited the file
+    )
 
 
 @app.put("/api/companies/{company_id}/position")
@@ -190,4 +278,6 @@ if __name__ == "__main__":
         sys.exit(f"This folder does not exist: {FOLDER}")
     with closing(connect(FOLDER)) as db:
         prepare(db)
+        with db:
+            empty_old_trash(db, (date.today() - timedelta(days=TRASH_DAYS)).isoformat())
     uvicorn.run(app, host="127.0.0.1", port=8000)    # 127.0.0.1: only this computer

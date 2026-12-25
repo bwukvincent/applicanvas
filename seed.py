@@ -60,7 +60,8 @@ else:
             for status, since in later:
                 add_status(db, job_id, status, since)
             if subfolder:
-                add_document(db, job_id, "cover_letter", f"{subfolder}/cover-letter.pdf")
-                add_document(db, job_id, "resume", f"{subfolder}/resume.pdf")
+                was_sent = any(status == "sent" for status, _ in history)
+                for kind, name in [("cover_letter", "cover-letter.pdf"), ("resume", "resume.pdf")]:
+                    add_document(db, job_id, kind, f"{subfolder}/{name}", history[0][1], was_sent)
     print(f"Added {len(JOBS)} invented jobs.")
 db.close()
