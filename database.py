@@ -314,6 +314,29 @@ def include_shared_document(db, job_id, document_id, included):
         )
 
 
+def record_sent(db, job_id, document_ids, shared_document_ids, today):
+    """Ticks the documents and sets the status to sent. A job that is already further keeps its status."""
+    for document_id in document_ids:
+        mark_document(db, document_id, True)
+    for document_id in shared_document_ids:
+        include_shared_document(db, job_id, document_id, True)
+    if history_of(db, job_id)[0]["status"] in ("idea", "ready", "paused"):
+        add_status(db, job_id, "sent", today)
+
+
+def add_suggestion(db, facts, today):
+    """facts is JSON that was checked by Suggestion in facts.py."""
+    return db.execute("INSERT INTO suggestion (created_on, facts) VALUES (?, ?)", (today, facts)).lastrowid
+
+
+def all_suggestions(db):
+    return db.execute("SELECT * FROM suggestion ORDER BY id").fetchall()
+
+
+def delete_suggestion(db, suggestion_id):
+    return db.execute("DELETE FROM suggestion WHERE id = ?", (suggestion_id,)).rowcount == 1
+
+
 def move_company(db, company_id, x, y):
     """Remembers the place on the board. Returns False if the company does not exist."""
     return db.execute("UPDATE company SET x = ?, y = ? WHERE id = ?", (x, y, company_id)).rowcount == 1

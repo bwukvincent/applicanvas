@@ -9,10 +9,12 @@ const world = document.getElementById("world");
 const details = document.getElementById("details");
 const message = document.getElementById("message");
 const trashButton = document.getElementById("open-trash");
+const suggestionsButton = document.getElementById("open-suggestions");
 
 let companies = [];
 let jobs = [];
 let areas = [];    // fields you draw on the board, they lie behind the companies
+let suggestions = [];
 let trash = { jobs: [], documents: [], areas: [] };
 let sharedDocuments = [];    // each one is stored once and can be ticked for many jobs
 let view = { x: 0, y: 0, zoom: 1 };    // which part of the map is visible
@@ -35,8 +37,16 @@ async function load() {
     ["/api/companies", "/api/jobs", "/api/trash", "/api/shared-documents", "/api/areas"].map(address => request(address)),
   );
   trashButton.querySelector("span").textContent = trash.jobs.length + trash.documents.length + trash.areas.length || "";
+  await loadSuggestions();
   build();
   place();
+}
+
+/** Without suggestions the button is hidden, so the app looks the same if you never use a language model. */
+async function loadSuggestions() {
+  suggestions = await request("/api/suggestions");
+  suggestionsButton.hidden = !suggestions.length;
+  suggestionsButton.querySelector("span").textContent = suggestions.length;
 }
 
 /* ---------- Arranging: the saved place, otherwise a calculated one ---------- */
@@ -443,20 +453,22 @@ function factField([name, label, type], job) {
 }
 
 /** The company field. The browser suggests known companies while you type, any other name is allowed too. */
-function companyFields() {
-  const suggestions = document.createElement("datalist");
-  suggestions.id = "companies";
-  suggestions.append(...companies.map(c => new Option(c.name, c.name)));
+function companyFields(name = "") {
+  const known = document.createElement("datalist");
+  known.id = "companies";
+  known.append(...companies.map(c => new Option(c.name, c.name)));
   const input = Object.assign(document.createElement("input"), { name: "company", autocomplete: "off", required: true });
   input.setAttribute("list", "companies");
   const hint = element("p", "hint", "");
   hint.setAttribute("role", "status");
   input.addEventListener("input", () => {
-    const name = input.value.trim();
-    const known = companies.some(c => c.name.toLowerCase() === name.toLowerCase());
-    hint.textContent = name && !known ? `“${name}” is new and will be added to your companies.` : "";
+    const typed = input.value.trim();
+    const isKnown = companies.some(c => c.name.toLowerCase() === typed.toLowerCase());
+    hint.textContent = typed && !isKnown ? `“${typed}” is new and will be added to your companies.` : "";
   });
-  return [field("Company", input), suggestions, hint];
+  input.value = name;
+  input.dispatchEvent(new Event("input"));    // shows the hint for a name that is already filled in
+  return [field("Company", input), known, hint];
 }
 
 function statusField() {
@@ -465,21 +477,27 @@ function statusField() {
   return field("Status", select);
 }
 
-/** Without a job the form adds a new one, with a job it edits that one. */
-function showJobForm(job) {
+/** Without a job the form adds a new one, with a job it edits that one. A suggestion fills in a new one. */
+function showJobForm(job, suggestion) {
   closeDetails();
   const form = element("form", "", "");
   const save = element("button", "save", "Save job");
-  const cancel = iconButton("close", "x-lg", "Cancel", () => job ? showDetails(job) : closeDetails());
+  const cancel = iconButton("close", "x-lg", "Cancel", () => {
+    if (suggestion) showSuggestions();
+    else if (job) showDetails(job);
+    else closeDetails();
+  });
 
-  form.append(cancel, element("h2", "", job ? "Edit job" : "Add job"));
-  if (!job) form.append(...companyFields(), statusField());
-  form.append(...FACTS.map(fact => factField(fact, job)), save);
+  form.append(cancel, element("h2", "", job ? "Edit job" : suggestion ? "Check suggestion" : "Add job"));
+  if (suggestion) form.append(element("p", "", "A language model filled this in and can be wrong. Compare it with the posting."));
+  if (!job) form.append(...companyFields(suggestion?.company), statusField());
+  form.append(...FACTS.map(fact => factField(fact, job ?? suggestion)), save);
 
   form.addEventListener("submit", async e => {
     e.preventDefault();    // stay on the page instead of loading a new one
     save.disabled = true;
     const data = Object.fromEntries(new FormData(form));
+    if (suggestion) data.suggestion = suggestion.id;    // the server removes it together with saving the job
     let id = job?.id;
     try {
       if (job) await request(`/api/jobs/${id}`, "PUT", data);
@@ -498,6 +516,41 @@ function showJobForm(job) {
   details.hidden = false;
   details.scrollTop = 0;
   form.querySelector("input").focus();
+}
+
+/* ---------- Suggestions ---------- */
+
+function showSuggestions() {
+  closeDetails();
+  details.replaceChildren(
+    iconButton("close", "x-lg", "Close", closeDetails),
+    element("h2", "", "Suggested jobs"),
+    element("p", "", "Nothing here is on your board yet."),
+    ...suggestions.map(suggestion => {
+      const row = element("div", "trashed", "");
+      const check = element("button", "", "Check");
+      const dismiss = element("button", "danger", "Dismiss");
+      dismiss.dataset.tip = "Deletes the suggestion for good";
+      check.addEventListener("click", () => showJobForm(null, suggestion));
+      dismiss.addEventListener("click", async () => {
+        try {
+          await request(`/api/suggestions/${suggestion.id}`, "DELETE");
+          await loadSuggestions();
+        } catch {
+          message.textContent = "The suggestion was not dismissed. Is the server still running?";
+          return;
+        }
+        message.textContent = "";
+        if (suggestions.length) showSuggestions();
+        else closeDetails();
+      });
+      const origin = `${suggestion.company}, suggested ${formatDate(suggestion.created_on)}`;
+      row.append(element("b", "", suggestion.title), element("p", "", origin), check, dismiss);
+      return row;
+    }),
+  );
+  details.hidden = false;
+  details.scrollTop = 0;
 }
 
 /* ---------- Adding documents ---------- */
@@ -666,6 +719,9 @@ function showUploadChoice(job) {
   job.button.classList.add("selected");
   const form = element("form", "", "");
   const save = element("button", "save", "Open upload folder");
+  const sent = element("button", "second", "Mark as sent");
+  sent.type = "button";
+  sent.dataset.tip = "After the upload: ticks these documents and sets the status to Sent, with today's date";
   const choice = (title, documents, name, isChosen) => documents.length ? [
     element("h3", "", title),
     ...documents.map(doc => {
@@ -683,17 +739,20 @@ function showUploadChoice(job) {
     element("p", "", "The chosen PDFs replace the ones in your upload folder. The originals stay where they are."),
     ...choice("Documents", job.documents, "documents", doc => newest.includes(doc)),
     ...choice("Shared documents", sharedDocuments, "shared_documents", doc => job.shared_documents.includes(doc.id)),
-    save,
+    save, sent,
   );
-  const update = () => { save.disabled = !form.querySelector(":checked"); };
+  const update = () => { save.disabled = sent.disabled = !form.querySelector(":checked"); };
+  const chosen = () => {
+    const ids = name => new FormData(form).getAll(name).map(Number);
+    return { documents: ids("documents"), shared_documents: ids("shared_documents") };
+  };
   form.addEventListener("change", update);
   update();
 
   form.addEventListener("submit", async e => {
     e.preventDefault();
     save.disabled = true;
-    const ids = name => new FormData(form).getAll(name).map(Number);
-    const data = { documents: ids("documents"), shared_documents: ids("shared_documents") };
+    const data = chosen();
     try {
       const { folder, opened } = await request(`/api/jobs/${job.id}/upload-folder`, "POST", data);
       const count = data.documents.length + data.shared_documents.length;
@@ -703,6 +762,20 @@ function showUploadChoice(job) {
       message.textContent = "The upload folder was not filled. Does every file still exist, and is the server still running?";
     }
     update();
+  });
+  sent.addEventListener("click", async () => {
+    sent.disabled = true;
+    try {
+      await request(`/api/jobs/${job.id}/sent`, "POST", chosen());
+    } catch {
+      message.textContent = "Nothing was marked. Is the server still running?";
+      update();
+      return;
+    }
+    await load();
+    const updated = jobs.find(j => j.id === job.id);
+    showDetails(updated);
+    message.textContent = `The documents are ticked. Status: ${STATUS[updated.status]} since ${formatDate(updated.since)}.`;
   });
   details.replaceChildren(form);
   details.hidden = false;
@@ -999,6 +1072,9 @@ setTheme(localStorage.getItem("theme") ?? (matchMedia("(prefers-color-scheme: da
 document.getElementById("add-area").addEventListener("click", addArea);
 document.getElementById("open-shared").addEventListener("click", showSharedDocuments);
 trashButton.addEventListener("click", showTrash);
+suggestionsButton.addEventListener("click", showSuggestions);
+// You come back from the chat where a job was just suggested
+addEventListener("focus", () => loadSuggestions().catch(() => {}));
 
 document.getElementById("add-job").addEventListener("click", () => showJobForm());
 

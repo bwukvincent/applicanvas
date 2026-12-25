@@ -2,6 +2,7 @@
 
 Usage: python3 server.py [data folder]    default: sample_data
 """
+import json
 import sqlite3
 import sys
 from contextlib import closing
@@ -13,7 +14,7 @@ import uvicorn
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, ConfigDict, Field, HttpUrl, field_validator
+from pydantic import BaseModel, ConfigDict, Field
 from pypdfium2 import PdfiumError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
@@ -27,12 +28,14 @@ from database import (
     all_companies,
     all_jobs,
     all_shared_documents,
+    all_suggestions,
     any_path_of,
     connect,
     delete_area_for_good,
     delete_document_for_good,
     delete_for_good,
     delete_old_documents,
+    delete_suggestion,
     document_by_id,
     documents_of,
     empty_old_trash,
@@ -45,6 +48,7 @@ from database import (
     move_company,
     next_redo,
     prepare,
+    record_sent,
     redo_status,
     restore_area,
     restore_document,
@@ -62,6 +66,7 @@ from database import (
     update_area,
     update_job,
 )
+from facts import JobFacts
 from files import fill_upload_folder, new_job_folder, save_pdf
 from mac import open_in_finder
 from preview import first_page
@@ -116,31 +121,10 @@ class UploadChoice(BaseModel):
     shared_documents: list[int]
 
 
-class JobFacts(BaseModel):
-    """What the form sends. Only the title is required, everything else may stay empty."""
-    model_config = ConfigDict(str_strip_whitespace=True)
-    title: str = Field(min_length=1)
-    location: str | None = None
-    start_date: date | None = None
-    url: HttpUrl | None = None    # only http and https, so a click on it can never run code
-    contact: str | None = None
-    salary: str | None = None
-    priority: int | None = Field(default=None, ge=1)
-    description: str | None = None
-    fit: str | None = None
-    drawback: str | None = None
-    note: str | None = None
-
-    @field_validator("*", mode="before")
-    @classmethod
-    def empty_means_none(cls, value):
-        """A form sends empty fields as "". In the database, empty is always NULL."""
-        return None if isinstance(value, str) and not value.strip() else value
-
-
 class NewJob(JobFacts):
     company: str = Field(min_length=1)
     status: str = "idea"
+    suggestion: int | None = None    # the ID, if the form was filled in by a suggestion
 
 
 @app.get("/api/companies")
@@ -172,9 +156,25 @@ def create_job(new: NewJob):
             with db:    # all or nothing: if the job is rejected, a new company is not kept either
                 company_id = find_or_add_company(db, new.company)
                 job_id = add_job(db, company_id, new.model_dump(mode="json"), new.status, date.today().isoformat())
+                if new.suggestion is not None:
+                    delete_suggestion(db, new.suggestion)
         except sqlite3.IntegrityError:
             raise HTTPException(422, "This status does not exist.")
     return {"id": job_id}
+
+
+@app.get("/api/suggestions")
+def list_suggestions():
+    """Jobs that a language model found. They only become real jobs through create_job."""
+    with closing(connect(FOLDER)) as db:
+        return [{**json.loads(row["facts"]), "id": row["id"], "created_on": row["created_on"]} for row in all_suggestions(db)]
+
+
+@app.delete("/api/suggestions/{suggestion_id}", status_code=204)
+def dismiss_suggestion(suggestion_id: int):
+    with closing(connect(FOLDER)) as db, db:
+        if not delete_suggestion(db, suggestion_id):
+            raise HTTPException(404, "This suggestion does not exist.")
 
 
 @app.put("/api/jobs/{job_id}", status_code=204)
@@ -370,24 +370,40 @@ def mark_as_included(job_id: int, document_id: int, mark: IncludedMark):
             raise HTTPException(404, "This job or this document does not exist.")
 
 
-@app.post("/api/jobs/{job_id}/upload-folder")
-def prepare_upload(job_id: int, choice: UploadChoice):
-    """Puts the chosen PDFs into one folder and opens it. The next upload replaces them, so copies never pile up."""
-    with closing(connect(FOLDER)) as db:
-        own = {document["id"]: document["path"] for document in documents_of(db, job_id)}
-        shared = {document["id"]: document["path"] for document in all_shared_documents(db)}
+def chosen_paths(db, job_id, choice):
+    """The paths of the chosen documents. Rejects documents that do not belong to this job."""
+    own = {document["id"]: document["path"] for document in documents_of(db, job_id)}
+    shared = {document["id"]: document["path"] for document in all_shared_documents(db)}
     try:
         paths = [own[id] for id in choice.documents] + [shared[id] for id in choice.shared_documents]
     except KeyError:
         raise HTTPException(404, "This job does not have one of these documents.")
     if not paths:
         raise HTTPException(422, "Choose at least one document.")
+    return paths
+
+
+@app.post("/api/jobs/{job_id}/upload-folder")
+def prepare_upload(job_id: int, choice: UploadChoice):
+    """Puts the chosen PDFs into one folder and opens it. The next upload replaces them, so copies never pile up."""
+    with closing(connect(FOLDER)) as db:
+        paths = chosen_paths(db, job_id, choice)
     folder = FOLDER / "upload"
     try:
         fill_upload_folder(folder, [FOLDER / path for path in paths])
     except FileNotFoundError:
         raise HTTPException(409, "One of the files is gone.")
     return {"folder": str(folder.resolve()), "opened": open_in_finder(folder)}
+
+
+@app.post("/api/jobs/{job_id}/sent", status_code=204)
+def confirm_sent(job_id: int, choice: UploadChoice):
+    """After the upload: all ticks and the status in one transaction, so they can never contradict each other."""
+    with closing(connect(FOLDER)) as db, db:
+        if job_names(db, job_id) is None:
+            raise HTTPException(404, "This job does not exist.")
+        chosen_paths(db, job_id, choice)
+        record_sent(db, job_id, choice.documents, choice.shared_documents, date.today().isoformat())
 
 
 @app.put("/api/companies/{company_id}/position")
