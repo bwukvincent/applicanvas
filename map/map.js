@@ -273,7 +273,78 @@ function showDetails(entry) {
   details.hidden = false;
 }
 
+/* ---------- Adding a job ---------- */
+
+function field(label, input) {
+  const wrapper = element("label", "field", label);
+  wrapper.append(input);
+  return wrapper;
+}
+
+function input(name, settings = {}) {
+  return Object.assign(document.createElement("input"), { name, autocomplete: "off", ...settings });
+}
+
+function showJobForm() {
+  closeDetails();
+  const form = element("form", "", "");
+
+  // The browser suggests the known companies while you type. Any other name is allowed too.
+  const suggestions = document.createElement("datalist");
+  suggestions.id = "companies";
+  suggestions.append(...companies.map(c => new Option(c.name, c.name)));
+  const company = input("company", { required: true });
+  company.setAttribute("list", "companies");
+  const hint = element("p", "hint", "");
+  hint.setAttribute("role", "status");
+  company.addEventListener("input", () => {
+    const name = company.value.trim();
+    const known = companies.some(c => c.name.toLowerCase() === name.toLowerCase());
+    hint.textContent = name && !known ? `“${name}” is new and will be added to your companies.` : "";
+  });
+
+  const status = Object.assign(document.createElement("select"), { name: "status" });
+  for (const [value, text] of Object.entries(STATUS)) status.add(new Option(text, value));
+  const save = element("button", "save", "Save job");
+  const cancel = element("button", "close", "Cancel");
+  cancel.type = "button";    // otherwise it would submit the form
+  cancel.addEventListener("click", closeDetails);
+
+  form.append(
+    cancel, element("h2", "", "Add job"),
+    field("Company", company), suggestions, hint,
+    field("Title", input("title", { required: true })),
+    field("Location", input("location")),
+    field("Start date", input("start_date", { type: "date" })),
+    field("Status", status),
+    save,
+  );
+  form.addEventListener("submit", async e => {
+    e.preventDefault();    // stay on the page instead of loading a new one
+    save.disabled = true;
+    const data = Object.fromEntries(new FormData(form));
+    data.start_date ||= null;    // an empty date field means: still open
+    let id;
+    try {
+      ({ id } = await request("/api/jobs", "POST", data));
+    } catch {
+      save.disabled = false;    // the form stays open, nothing you typed is lost
+      message.textContent = "The job was not saved. Are company and title filled in, and is the server running?";
+      return;
+    }
+    message.textContent = "";
+    await load();
+    showAll();
+    showDetails(jobs.find(j => j.id === id));
+  });
+  details.replaceChildren(form);
+  details.hidden = false;
+  company.focus();
+}
+
 /* ---------- Start ---------- */
+
+document.getElementById("add-job").addEventListener("click", showJobForm);
 
 document.getElementById("show-all").addEventListener("click", showAll);
 document.getElementById("rearrange").addEventListener("click", async () => {

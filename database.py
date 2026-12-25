@@ -18,6 +18,12 @@ def add_company(db, name, note):
     return db.execute("INSERT INTO company (name, note) VALUES (?, ?)", (name, note)).lastrowid
 
 
+def find_or_add_company(db, name):
+    """The ID of the company with this name. Upper and lower case do not matter. Unknown companies are added."""
+    company = db.execute("SELECT id FROM company WHERE name = ? COLLATE NOCASE", (name,)).fetchone()
+    return company["id"] if company else add_company(db, name, None)
+
+
 def add_job(db, company_id, title, location, start_date, status, since):
     """Adds the job and its first status. Without a status it would be missing on the map."""
     job_id = db.execute(

@@ -12,16 +12,18 @@ import uvicorn
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from database import (
+    add_job,
     add_status,
     all_companies,
     all_jobs,
     connect,
     document_by_id,
     documents_of,
+    find_or_add_company,
     forget_positions,
     history_of,
     move_company,
@@ -48,6 +50,16 @@ class StatusChange(BaseModel):
     status: str
 
 
+class NewJob(BaseModel):
+    """What the form sends. Company and title are required, spaces around the text are removed."""
+    model_config = ConfigDict(str_strip_whitespace=True)
+    company: str = Field(min_length=1)
+    title: str = Field(min_length=1)
+    location: str | None = None
+    start_date: date | None = None
+    status: str = "idea"
+
+
 @app.get("/api/companies")
 def list_companies():
     with closing(connect(FOLDER)) as db:
@@ -67,6 +79,22 @@ def list_jobs():
             }
             for job in all_jobs(db)
         ]
+
+
+@app.post("/api/jobs", status_code=201)
+def create_job(new: NewJob):
+    start_date = new.start_date.isoformat() if new.start_date else None
+    with closing(connect(FOLDER)) as db:
+        try:
+            with db:    # all or nothing: if the job is rejected, a new company is not kept either
+                company_id = find_or_add_company(db, new.company)
+                job_id = add_job(
+                    db, company_id, new.title, new.location or None, start_date,
+                    new.status, date.today().isoformat(),
+                )
+        except sqlite3.IntegrityError:
+            raise HTTPException(422, "This status does not exist.")
+    return {"id": job_id}
 
 
 @app.get("/documents/{document_id}")
