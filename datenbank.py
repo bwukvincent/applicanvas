@@ -34,6 +34,10 @@ def neues_dokument(db, stelle_id, art, pfad):
     )
 
 
+def alle_firmen(db):
+    return db.execute("SELECT * FROM firma ORDER BY name").fetchall()
+
+
 def alle_stellen(db):
     """Jede Stelle, ergänzt um Name und Info ihrer Firma."""
     return db.execute(
@@ -54,3 +58,21 @@ def dokumente_von(db, stelle_id):
 
 def dokument_mit_id(db, dokument_id):
     return db.execute("SELECT * FROM dokument WHERE id = ?", (dokument_id,)).fetchone()
+
+
+def setze_firma_position(db, firma_id, x, y):
+    """Merkt sich den Platz. Gibt False zurück, wenn es die Firma nicht gibt."""
+    with db:    # speichert am Ende, bei einem Fehler wird nichts geändert
+        return db.execute("UPDATE firma SET x = ?, y = ? WHERE id = ?", (x, y, firma_id)).rowcount == 1
+
+
+def setze_stelle_position(db, stelle_id, x, y):
+    with db:
+        return db.execute("UPDATE stelle SET x = ?, y = ? WHERE id = ?", (x, y, stelle_id)).rowcount == 1
+
+
+def vergiss_positionen(db):
+    """Danach berechnet die Karte wieder jeden Platz selbst."""
+    with db:
+        db.execute("UPDATE firma SET x = NULL, y = NULL")
+        db.execute("UPDATE stelle SET x = NULL, y = NULL")

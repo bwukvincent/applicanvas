@@ -1,0 +1,37 @@
+@font-face { font-family: Archivo; src: url(fonts/archivo.woff2) format("woff2"); font-weight: 100 900; font-stretch: 62% 125%; }
+
+:root { color-scheme: only light; --grund: #d6d8d7; --hell: #eceeed; --tinte: #17191a; --leise: #454a4c; --blau: #1550bd; }
+
+* { box-sizing: border-box; }
+body { margin: 0; height: 100vh; overflow: hidden; background: var(--grund); color: var(--tinte); font: 16px/1.45 Archivo, system-ui, sans-serif; }
+button { font: inherit; color: inherit; border: 0; cursor: pointer; }
+:focus-visible { outline: 3px solid var(--blau); outline-offset: 3px; }
+
+/* Karte: #karte ist das Fenster, #welt die große Fläche dahinter, die verschoben und gezoomt wird */
+#karte { position: fixed; inset: 0; overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; cursor: grab; }
+#welt { position: absolute; width: 0; height: 0; transform-origin: 0 0; }
+#linien { position: absolute; width: 1px; height: 1px; overflow: visible; }
+#linien path { fill: none; stroke: var(--tinte); stroke-width: 2; opacity: .45; }
+
+.knoten { position: absolute; transform: translate(-50%, -50%); }
+.mitte { display: grid; place-items: center; width: 190px; height: 190px; border-radius: 50%; background: var(--blau); color: #fff; font-size: 24px; font-weight: 800; line-height: 1.1; text-align: center; }
+.firma { padding: 14px 22px; border-radius: 29px; background: var(--tinte); color: #fff; font-size: 19px; font-weight: 750; white-space: nowrap; }
+.stelle { display: flex; flex-direction: column; justify-content: space-between; gap: 10px; width: 260px; min-height: 104px; padding: 12px 14px; border-radius: 6px; background: #fff; text-align: left; box-shadow: 0 5px 12px #0003; }
+.stelle b { font-size: 19px; line-height: 1.15; }
+.stelle span { font-size: 15px; }
+.stelle.raus, .stelle.gespraech, .stelle.zusage { background: var(--blau); color: #fff; }
+.stelle.absage, .stelle.ruht { background: #c3c7c6; color: var(--leise); box-shadow: none; }
+.stelle.idee { border: 2px dashed #747a7b; background: var(--hell); box-shadow: none; }
+.knoten.gewaehlt { outline: 5px solid var(--blau); outline-offset: 4px; }
+
+header { position: fixed; left: 16px; top: 14px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+h1 { margin: 0 8px 0 0; font-size: 26px; font-weight: 800; font-stretch: 120%; letter-spacing: -.025em; }
+header button { min-height: 40px; padding: 0 14px; border-radius: 20px; background: var(--hell); font-size: 15px; font-weight: 600; }
+
+#meldung { position: fixed; left: 16px; bottom: 16px; margin: 0; padding: 10px 14px; border-radius: 6px; background: var(--tinte); color: #fff; }
+#meldung:empty { display: none; }
+
+#details { position: fixed; right: 0; top: 0; bottom: 0; width: min(420px, 100%); padding: 20px 24px; overflow-y: auto; background: #fff; box-shadow: -8px 0 26px #0003; }
+#details h2 { margin: 12px 0; font-size: 26px; line-height: 1.15; }
+#details .zu { min-height: 40px; padding: 0 14px; border-radius: 20px; background: var(--hell); }
+#details a { display: block; padding: 8px 0; color: var(--blau); }
