@@ -30,38 +30,42 @@ version was the newest and which one I had sent. All companies and people in the
 You need Python 3.11 or newer. The app is built for macOS. On Linux everything except opening Finder works, Windows is
 not tested.
 
-Download the project, open a terminal in its folder and prepare it once:
+Download the project. On a Mac, double-click `start.command`. The first start installs what is needed, then the board opens in
+your browser with the invented jobs. Closing the terminal window stops the app. If macOS refuses to open the file, use the
+terminal instead.
+
+In the terminal, in the project folder, prepare it once:
 
     python3 -m venv .venv
-    source .venv/bin/activate
-    pip install -r requirements.txt
+    .venv/bin/python -m pip install -r requirements.txt
+    .venv/bin/python seed.py      # adds the invented jobs
 
-Try it with the invented jobs:
+Then start it and open http://127.0.0.1:8000 in your browser:
 
-    python3 seed.py
-    python3 server.py
-
-Then open http://127.0.0.1:8000 in your browser. `Ctrl+C` in the terminal stops the app. Next time, only
-`source .venv/bin/activate` and `python3 server.py` are needed.
+    .venv/bin/python server.py    # Ctrl+C stops it
 
 ## Using it for your own applications
 
 Keep your data in a folder outside this project, so that it can never end up on GitHub by accident:
 
     mkdir -p ~/my-applications
-    python3 server.py ~/my-applications
+    echo "~/my-applications" > data-folder.txt
+
+`start.command` reads this file, and Git ignores it. In the terminal, name the folder yourself:
+
+    .venv/bin/python server.py ~/my-applications
 
 The folder contains the database `applications.db`, one subfolder of PDFs per job, `shared-documents/` and `upload/`. Copy the
 whole folder to back everything up. Only edit the originals, because every upload replaces the PDFs in `upload/`.
 
-    python3 check.py ~/my-applications    # lists all jobs and reports missing files
+    .venv/bin/python check.py ~/my-applications    # lists all jobs and reports missing files
 
 ## Suggestions from Claude (optional)
 
 The app works completely without a language model. If you use the Claude desktop app on a Mac, it can turn a posting into a
-suggested job. Quit Claude, run this once inside the `.venv`, then open Claude again:
+suggested job. Quit Claude, run this once, then open Claude again:
 
-    python3 connect_claude.py ~/my-applications
+    .venv/bin/python connect_claude.py ~/my-applications
 
 This adds the app to Claude's settings and keeps everything else in them. Now paste a posting into a chat and write
 "Suggest this job for my Application Map". A light bulb appears on the board. Nothing is saved until you have checked it.
@@ -83,6 +87,7 @@ step and no framework in the browser.
 
 | File | Task |
 | --- | --- |
+| `start.command` | starts everything with a double-click |
 | `server.py` | answers the requests of the browser |
 | `database.py` | all SQL |
 | `facts.py` | what a job consists of, one set of rules for the form, the server and language models |
@@ -109,7 +114,10 @@ Some decisions and their reasons:
 Ideas for later: other language models, also local ones, a list and a column view next to the board, and a search across all
 documents.
 
-## Credits
+## Copyright and credits
+
+Copyright (c) 2026 Vincent Laux. All rights reserved. The code is public so that you can read it. Please ask me before you
+use, change or share it. The typeface and the symbols below keep their own licenses.
 
 The code was written by Claude. The design decisions are mine.
 
