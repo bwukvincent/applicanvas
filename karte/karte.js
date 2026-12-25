@@ -83,7 +83,7 @@ function baue() {
       eintrag.knopf = element("button", "knoten firma", eintrag.name);
     } else {
       eintrag.knopf = element("button", `knoten stelle ${eintrag.status}`, "");
-      eintrag.knopf.append(element("b", "", eintrag.titel), element("span", "", STATUS[eintrag.status]));
+      eintrag.knopf.append(element("b", "", eintrag.titel), element("span", "", kurzstand(eintrag)));
     }
     eintrag.adresse = `/api/${istFirma ? "firmen" : "stellen"}/${eintrag.id}/position`;
     machVerschiebbar(eintrag);
@@ -192,6 +192,36 @@ karte.addEventListener("wheel", e => {
 
 /* ---------- Details ---------- */
 
+const datum = text => new Date(`${text}T00:00`).toLocaleDateString("de-DE");
+
+function kurzstand(stelle) {
+  if (stelle.status !== "raus") return STATUS[stelle.status];
+  const tage = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(`${stelle.seit}T00:00`)) / 86_400_000);
+  return tage < 1 ? "Heute abgeschickt" : `Abgeschickt vor ${tage} ${tage === 1 ? "Tag" : "Tagen"}`;
+}
+
+function statusAuswahl(stelle) {
+  const feld = element("label", "feld", "Status");
+  const auswahl = document.createElement("select");
+  for (const [wert, text] of Object.entries(STATUS)) auswahl.add(new Option(text, wert, false, wert === stelle.status));
+  auswahl.addEventListener("change", async () => {
+    auswahl.disabled = true;    // kein zweiter Wechsel, solange der erste läuft
+    try {
+      await frage(`/api/stellen/${stelle.id}/statuswechsel`, "POST", { status: auswahl.value });
+      await lade();
+      meldung.textContent = "";
+      zeigeDetails(stellen.find(s => s.id === stelle.id));
+      details.querySelector("select").focus();
+    } catch {
+      auswahl.value = stelle.status;
+      auswahl.disabled = false;
+      meldung.textContent = "Der Status wurde nicht gespeichert. Läuft der Server noch?";
+    }
+  });
+  feld.append(auswahl);
+  return feld;
+}
+
 function schliesseDetails() {
   details.hidden = true;
   welt.querySelector(".gewaehlt")?.classList.remove("gewaehlt");
@@ -207,12 +237,12 @@ function zeigeDetails(eintrag) {
   if (firmen.includes(eintrag)) {
     details.append(element("h2", "", eintrag.name), element("p", "", eintrag.info ?? ""));
   } else {
-    const beginn = eintrag.beginn ? new Date(eintrag.beginn).toLocaleDateString("de-DE") : "offen";
+    const beginn = eintrag.beginn ? datum(eintrag.beginn) : "offen";
     details.append(
       element("h2", "", eintrag.titel),
       element("p", "", `${eintrag.firma}, ${eintrag.ort ?? "Ort offen"}`),
       element("p", "", `Beginn: ${beginn}`),
-      element("p", "", `Status: ${STATUS[eintrag.status]}`),
+      statusAuswahl(eintrag),
     );
     for (const dokument of eintrag.dokumente) {
       const link = element("a", "", `${ART[dokument.art]} öffnen`);
@@ -220,6 +250,9 @@ function zeigeDetails(eintrag) {
       link.target = "_blank";
       details.append(link);
     }
+    const verlauf = element("ul", "", "");
+    for (const w of eintrag.verlauf) verlauf.append(element("li", "", `${datum(w.seit)}: ${STATUS[w.status]}`));
+    details.append(element("h3", "", "Verlauf"), verlauf);
   }
   details.hidden = false;
 }

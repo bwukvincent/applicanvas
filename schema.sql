@@ -1,28 +1,35 @@
--- Bauplan der Datenbank. Die PDFs selbst liegen im Ordner, hier steht nur, wo.
+-- Blueprint of the database. The PDFs stay in the folder, this only stores where they are.
 
-CREATE TABLE IF NOT EXISTS firma (
+CREATE TABLE IF NOT EXISTS company (
     id    INTEGER PRIMARY KEY,
-    name  TEXT NOT NULL UNIQUE,         -- jede Firma gibt es nur einmal
-    info  TEXT,
-    x     REAL,                         -- Platz auf der Karte. Leer heißt: wird berechnet
+    name  TEXT NOT NULL UNIQUE,         -- every company exists only once
+    note  TEXT,
+    x     REAL,                         -- place on the map. Empty means: calculated
     y     REAL
 );
 
-CREATE TABLE IF NOT EXISTS stelle (
-    id        INTEGER PRIMARY KEY,
-    firma_id  INTEGER NOT NULL REFERENCES firma(id),
-    titel     TEXT NOT NULL,
-    ort       TEXT,
-    beginn    TEXT,                     -- Datum als JJJJ-MM-TT, dann sortiert es richtig
-    status    TEXT NOT NULL DEFAULT 'idee'
-              CHECK (status IN ('idee', 'bereit', 'raus', 'gespraech', 'zusage', 'absage', 'ruht')),
-    x         REAL,                     -- wie bei firma
-    y         REAL
+CREATE TABLE IF NOT EXISTS job (
+    id          INTEGER PRIMARY KEY,
+    company_id  INTEGER NOT NULL REFERENCES company(id),
+    title       TEXT NOT NULL,
+    location    TEXT,
+    start_date  TEXT,                   -- YYYY-MM-DD, so that text sorts like dates
+    x           REAL,                   -- same as in company
+    y           REAL
 );
 
-CREATE TABLE IF NOT EXISTS dokument (
-    id         INTEGER PRIMARY KEY,
-    stelle_id  INTEGER NOT NULL REFERENCES stelle(id),
-    art        TEXT NOT NULL CHECK (art IN ('anschreiben', 'lebenslauf', 'nachweis')),
-    pfad       TEXT NOT NULL            -- ab dem Datenordner, z. B. nordlicht-robotik/Anschreiben.pdf
+-- History: one row per change. The current status is always the latest row.
+CREATE TABLE IF NOT EXISTS status_change (
+    id      INTEGER PRIMARY KEY,
+    job_id  INTEGER NOT NULL REFERENCES job(id),
+    status  TEXT NOT NULL
+            CHECK (status IN ('idea', 'ready', 'sent', 'interview', 'offer', 'rejected', 'paused')),
+    since   TEXT NOT NULL               -- YYYY-MM-DD
+);
+
+CREATE TABLE IF NOT EXISTS document (
+    id      INTEGER PRIMARY KEY,
+    job_id  INTEGER NOT NULL REFERENCES job(id),
+    kind    TEXT NOT NULL CHECK (kind IN ('cover_letter', 'resume', 'certificate')),
+    path    TEXT NOT NULL               -- relative to the data folder, e.g. northlight-robotics/resume.pdf
 );

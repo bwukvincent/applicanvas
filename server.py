@@ -1,9 +1,11 @@
-"""Beantwortet die Anfragen des Browsers.
+"""Answers the requests of the browser.
 
-Start: python3 server.py [Datenordner]    ohne Angabe: beispieldaten
+Usage: python3 server.py [data folder]    default: sample_data
 """
+import sqlite3
 import sys
 from contextlib import closing
+from datetime import date
 from pathlib import Path
 
 import uvicorn
@@ -13,86 +15,109 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from datenbank import (
-    alle_firmen,
-    alle_stellen,
-    dokument_mit_id,
-    dokumente_von,
-    setze_firma_position,
-    setze_stelle_position,
-    verbinde,
-    vergiss_positionen,
+from database import (
+    add_status,
+    all_companies,
+    all_jobs,
+    connect,
+    document_by_id,
+    documents_of,
+    forget_positions,
+    history_of,
+    move_company,
+    move_job,
 )
 
-ORDNER = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).parent / "beispieldaten"
+FOLDER = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).parent / "sample_data"
 
-app = FastAPI(title="Bewerbungs-App")
-# Nur Anfragen an diesen Rechner annehmen, nicht über fremde Webadressen, die hierher umleiten
+app = FastAPI(title="Application Map")
+# Only accept requests addressed to this computer, not through foreign web addresses that point here
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
 
 
 class Position(BaseModel):
-    """Was der Browser beim Verschieben schicken muss: zwei Zahlen. Alles andere lehnt FastAPI ab."""
+    """What the browser has to send when something is moved: two numbers. FastAPI rejects anything else."""
     x: float
     y: float
 
 
-@app.get("/api/firmen")
-def zeige_firmen():
-    with closing(verbinde(ORDNER)) as db:
-        return [dict(firma) for firma in alle_firmen(db)]
+class StatusChange(BaseModel):
+    status: str
 
 
-@app.get("/api/stellen")
-def zeige_stellen():
-    """Alle Stellen, jede mit ihren Dokumenten."""
-    with closing(verbinde(ORDNER)) as db:
+@app.get("/api/companies")
+def list_companies():
+    with closing(connect(FOLDER)) as db:
+        return [dict(company) for company in all_companies(db)]
+
+
+@app.get("/api/jobs")
+def list_jobs():
+    """All jobs, each with its documents and its status history."""
+    with closing(connect(FOLDER)) as db:
         return [
-            {**dict(stelle), "dokumente": [dict(d) for d in dokumente_von(db, stelle["id"])]}
-            for stelle in alle_stellen(db)
+            {
+                **dict(job),
+                "documents": [dict(d) for d in documents_of(db, job["id"])],
+                "history": [dict(change) for change in history_of(db, job["id"])],
+            }
+            for job in all_jobs(db)
         ]
 
 
-@app.get("/dokumente/{dokument_id}")
-def zeige_dokument(dokument_id: int):
-    """Die PDF zu einer Dokument-ID. Der Pfad kommt aus der Datenbank, nie aus der Adresse."""
-    with closing(verbinde(ORDNER)) as db:
-        dokument = dokument_mit_id(db, dokument_id)
-    if dokument is None:
-        raise HTTPException(404, "Dieses Dokument gibt es nicht.")
-    datei = ORDNER / dokument["pfad"]
-    if not datei.is_file():
-        raise HTTPException(404, f"Die Datei fehlt im Ordner: {dokument['pfad']}")
-    return FileResponse(datei, content_disposition_type="inline")    # anzeigen statt herunterladen
+@app.get("/documents/{document_id}")
+def show_document(document_id: int):
+    """The PDF for a document ID. The path comes from the database, never from the address."""
+    with closing(connect(FOLDER)) as db:
+        document = document_by_id(db, document_id)
+    if document is None:
+        raise HTTPException(404, "This document does not exist.")
+    file = FOLDER / document["path"]
+    if not file.is_file():
+        raise HTTPException(404, f"The file is missing in the folder: {document['path']}")
+    return FileResponse(file, content_disposition_type="inline")    # show it instead of downloading it
 
 
-@app.put("/api/firmen/{firma_id}/position")
-def verschiebe_firma(firma_id: int, position: Position):
-    with closing(verbinde(ORDNER)) as db:
-        if not setze_firma_position(db, firma_id, position.x, position.y):
-            raise HTTPException(404, "Diese Firma gibt es nicht.")
+@app.put("/api/companies/{company_id}/position")
+def update_company_position(company_id: int, position: Position):
+    with closing(connect(FOLDER)) as db:
+        if not move_company(db, company_id, position.x, position.y):
+            raise HTTPException(404, "This company does not exist.")
     return position
 
 
-@app.put("/api/stellen/{stelle_id}/position")
-def verschiebe_stelle(stelle_id: int, position: Position):
-    with closing(verbinde(ORDNER)) as db:
-        if not setze_stelle_position(db, stelle_id, position.x, position.y):
-            raise HTTPException(404, "Diese Stelle gibt es nicht.")
+@app.put("/api/jobs/{job_id}/position")
+def update_job_position(job_id: int, position: Position):
+    with closing(connect(FOLDER)) as db:
+        if not move_job(db, job_id, position.x, position.y):
+            raise HTTPException(404, "This job does not exist.")
     return position
 
 
-@app.delete("/api/positionen", status_code=204)
-def ordne_neu():
-    with closing(verbinde(ORDNER)) as db:
-        vergiss_positionen(db)
+@app.post("/api/jobs/{job_id}/status-changes", status_code=201)
+def change_status(job_id: int, change: StatusChange):
+    """Appends an entry to the history. Old entries stay as they are."""
+    with closing(connect(FOLDER)) as db:
+        try:
+            with db:
+                add_status(db, job_id, change.status, date.today().isoformat())
+        except sqlite3.IntegrityError:
+            # The rules from schema.sql: only allowed statuses, only existing jobs
+            raise HTTPException(422, "This status or this job does not exist.")
+    return change
 
 
-# Die Karte selbst. Steht zuletzt, damit die Adressen oben Vorrang haben.
-app.mount("/", StaticFiles(directory=Path(__file__).parent / "karte", html=True))
+@app.delete("/api/positions", status_code=204)
+def reset_positions():
+    with closing(connect(FOLDER)) as db:
+        forget_positions(db)
+
+
+# The map itself. Comes last so that the addresses above take priority.
+app.mount("/", StaticFiles(directory=Path(__file__).parent / "map", html=True))
 
 
 if __name__ == "__main__":
-    if not ORDNER.is_dir():
-        sys.exit(f"Diesen Ordner gibt es nicht: {ORDNER}")
-    uvicorn.run(app, host="127.0.0.1", port=8000)    # 127.0.0.1: nur dieser Rechner
+    if not FOLDER.is_dir():
+        sys.exit(f"This folder does not exist: {FOLDER}")
+    uvicorn.run(app, host="127.0.0.1", port=8000)    # 127.0.0.1: only this computer

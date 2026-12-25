@@ -1,22 +1,23 @@
-# Bewerbungs-App
+# Application Map
 
-Lokale Übersicht über Bewerbungen. Angaben liegen in SQLite, PDFs als normale Dateien im Ordner,
-ein kleiner FastAPI-Server liefert beides an den Browser. Alle Firmen in `beispieldaten/` sind erfunden.
+A local app that shows job applications as a map: companies, jobs, status history and the documents
+that belong to them. Facts are stored in SQLite, PDFs stay normal files in a folder, and a small
+FastAPI server delivers both to the browser. All companies in `sample_data/` are invented.
 
-Benötigt Python ab 3.11.
+Requires Python 3.11 or newer.
 
     python3 -m venv .venv
     source .venv/bin/activate
     pip install -r requirements.txt
 
-    python3 beispiel.py    # Datenbank mit Beispielen füllen
-    python3 server.py      # danach http://127.0.0.1:8000 öffnen
-    python3 pruefen.py     # fehlende Dateien melden
+    python3 seed.py      # fill the database with sample jobs
+    python3 server.py    # then open http://127.0.0.1:8000
+    python3 check.py     # report missing files
 
-`server.py` und `pruefen.py` nehmen einen anderen Datenordner als Argument. Echte Daten gehören
-in einen Ordner außerhalb dieses Repos.
+`server.py` and `check.py` accept another data folder as an argument. Keep real applications in a
+folder outside this repo.
 
-Die Karte liegt in `karte/`. Sie ordnet Firmen und Stellen selbst an, bis du sie verschiebst.
-Die Schrift Archivo steht unter der SIL Open Font License (`karte/fonts/LICENSE.txt`).
+The map lives in `map/`. It arranges companies and jobs by itself until you move them.
+The Archivo typeface is licensed under the SIL Open Font License (`map/fonts/LICENSE.txt`).
 
-Der Code stammt von Claude, die Entscheidungen zum Aufbau von mir.
+The code was written by Claude. The design decisions are mine.
