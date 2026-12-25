@@ -29,7 +29,7 @@ from database import (
     all_shared_documents,
     any_path_of,
     connect,
-    delete_area,
+    delete_area_for_good,
     delete_document_for_good,
     delete_for_good,
     delete_old_documents,
@@ -46,19 +46,24 @@ from database import (
     next_redo,
     prepare,
     redo_status,
+    restore_area,
     restore_document,
     restore_job,
     shared_document_by_id,
     shared_documents_of,
+    trash_area,
+    trash_company,
     trash_document,
     trash_job,
+    trashed_areas,
     trashed_documents,
     trashed_jobs,
     undo_status,
     update_area,
     update_job,
 )
-from files import new_job_folder, save_pdf
+from files import fill_upload_folder, new_job_folder, save_pdf
+from mac import open_in_finder
 from preview import first_page
 
 FOLDER = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).parent / "sample_data"
@@ -103,6 +108,12 @@ class SentMark(BaseModel):
 
 class IncludedMark(BaseModel):
     included: bool
+
+
+class UploadChoice(BaseModel):
+    """The IDs of the documents you want to upload."""
+    documents: list[int]
+    shared_documents: list[int]
 
 
 class JobFacts(BaseModel):
@@ -180,6 +191,14 @@ def move_to_trash(job_id: int):
             raise HTTPException(404, "This job does not exist.")
 
 
+@app.delete("/api/companies/{company_id}", status_code=204)
+def move_company_to_trash(company_id: int):
+    """All jobs of the company at once: either all of them are in the trash or none."""
+    with closing(connect(FOLDER)) as db, db:
+        if not trash_company(db, company_id, date.today().isoformat()):
+            raise HTTPException(404, "This company has no jobs on the board.")
+
+
 @app.get("/api/trash")
 def list_trash():
     """Everything in the trash, each entry with the days that are left to restore it."""
@@ -190,6 +209,7 @@ def list_trash():
         return {
             "jobs": [with_days_left(job) for job in trashed_jobs(db)],
             "documents": [with_days_left(document) for document in trashed_documents(db)],
+            "areas": [with_days_left(area) for area in trashed_areas(db)],
         }
 
 
@@ -350,6 +370,26 @@ def mark_as_included(job_id: int, document_id: int, mark: IncludedMark):
             raise HTTPException(404, "This job or this document does not exist.")
 
 
+@app.post("/api/jobs/{job_id}/upload-folder")
+def prepare_upload(job_id: int, choice: UploadChoice):
+    """Puts the chosen PDFs into one folder and opens it. The next upload replaces them, so copies never pile up."""
+    with closing(connect(FOLDER)) as db:
+        own = {document["id"]: document["path"] for document in documents_of(db, job_id)}
+        shared = {document["id"]: document["path"] for document in all_shared_documents(db)}
+    try:
+        paths = [own[id] for id in choice.documents] + [shared[id] for id in choice.shared_documents]
+    except KeyError:
+        raise HTTPException(404, "This job does not have one of these documents.")
+    if not paths:
+        raise HTTPException(422, "Choose at least one document.")
+    folder = FOLDER / "upload"
+    try:
+        fill_upload_folder(folder, [FOLDER / path for path in paths])
+    except FileNotFoundError:
+        raise HTTPException(409, "One of the files is gone.")
+    return {"folder": str(folder.resolve()), "opened": open_in_finder(folder)}
+
+
 @app.put("/api/companies/{company_id}/position")
 def update_company_position(company_id: int, position: Position):
     with closing(connect(FOLDER)) as db, db:
@@ -409,10 +449,24 @@ def change_area(area_id: int, area: ChangedArea):
 
 
 @app.delete("/api/areas/{area_id}", status_code=204)
-def remove_area(area_id: int):
+def move_area_to_trash(area_id: int):
     with closing(connect(FOLDER)) as db, db:
-        if not delete_area(db, area_id):
+        if not trash_area(db, area_id, date.today().isoformat()):
             raise HTTPException(404, "This area does not exist.")
+
+
+@app.post("/api/trash/areas/{area_id}/restore", status_code=204)
+def restore_area_from_trash(area_id: int):
+    with closing(connect(FOLDER)) as db, db:
+        if not restore_area(db, area_id):
+            raise HTTPException(404, "This area is not in the trash.")
+
+
+@app.delete("/api/trash/areas/{area_id}", status_code=204)
+def delete_area_from_trash(area_id: int):
+    with closing(connect(FOLDER)) as db, db:
+        if not delete_area_for_good(db, area_id):
+            raise HTTPException(404, "This area is not in the trash.")
 
 
 @app.delete("/api/positions", status_code=204)

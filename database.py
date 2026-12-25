@@ -74,6 +74,13 @@ def trash_job(db, job_id, today):
     ).rowcount == 1
 
 
+def trash_company(db, company_id, today):
+    """Puts all jobs of a company into the trash. Without jobs, the company disappears from the board by itself."""
+    return db.execute(
+        "UPDATE job SET deleted_on = ? WHERE company_id = ? AND deleted_on IS NULL", (today, company_id)
+    ).rowcount > 0
+
+
 def restore_job(db, job_id):
     """Brings a job back from the trash, with its history, its documents and its place on the map."""
     return db.execute(
@@ -110,6 +117,7 @@ def empty_old_trash(db, deleted_until):
     for job in trashed_jobs(db):
         if job["deleted_on"] <= deleted_until:
             delete_for_good(db, job["id"])
+    db.execute("DELETE FROM area WHERE deleted_on <= ?", (deleted_until,))
 
 
 def trash_document(db, document_id, today):
@@ -318,7 +326,7 @@ def forget_positions(db):
 
 
 def all_areas(db):
-    return db.execute("SELECT * FROM area ORDER BY id").fetchall()
+    return db.execute("SELECT * FROM area WHERE deleted_on IS NULL ORDER BY id").fetchall()
 
 
 def add_area(db, area):
@@ -338,6 +346,23 @@ def update_area(db, area_id, area):
     ).rowcount == 1
 
 
-def delete_area(db, area_id):
-    """Deletes only the area. The companies on it stay where they are."""
-    return db.execute("DELETE FROM area WHERE id = ?", (area_id,)).rowcount == 1
+def trash_area(db, area_id, today):
+    """Hides only the area. The companies on it stay where they are."""
+    return db.execute(
+        "UPDATE area SET deleted_on = ? WHERE id = ? AND deleted_on IS NULL", (today, area_id)
+    ).rowcount == 1
+
+
+def trashed_areas(db):
+    return db.execute("SELECT * FROM area WHERE deleted_on IS NOT NULL ORDER BY deleted_on DESC, id DESC").fetchall()
+
+
+def restore_area(db, area_id):
+    return db.execute(
+        "UPDATE area SET deleted_on = NULL WHERE id = ? AND deleted_on IS NOT NULL", (area_id,)
+    ).rowcount == 1
+
+
+def delete_area_for_good(db, area_id):
+    """Deletes an area, but only if it is in the trash."""
+    return db.execute("DELETE FROM area WHERE id = ? AND deleted_on IS NOT NULL", (area_id,)).rowcount == 1

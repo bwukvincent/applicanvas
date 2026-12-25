@@ -8,11 +8,12 @@ const map = document.getElementById("map");
 const world = document.getElementById("world");
 const details = document.getElementById("details");
 const message = document.getElementById("message");
+const trashButton = document.getElementById("open-trash");
 
 let companies = [];
 let jobs = [];
 let areas = [];    // fields you draw on the board, they lie behind the companies
-let trash = { jobs: [], documents: [] };
+let trash = { jobs: [], documents: [], areas: [] };
 let sharedDocuments = [];    // each one is stored once and can be ticked for many jobs
 let view = { x: 0, y: 0, zoom: 1 };    // which part of the map is visible
 
@@ -33,8 +34,7 @@ async function load() {
   [companies, jobs, trash, sharedDocuments, areas] = await Promise.all(
     ["/api/companies", "/api/jobs", "/api/trash", "/api/shared-documents", "/api/areas"].map(address => request(address)),
   );
-  const inTrash = trash.jobs.length + trash.documents.length;
-  document.getElementById("open-trash").textContent = inTrash ? `Trash (${inTrash})` : "Trash";
+  trashButton.querySelector("span").textContent = trash.jobs.length + trash.documents.length + trash.areas.length || "";
   build();
   place();
 }
@@ -70,6 +70,20 @@ function element(tag, className, text) {
   return node;
 }
 
+/** A button that only shows a symbol from icons.svg. The tooltip says what it does, also to screen readers. */
+function iconButton(className, icon, tip, onClick) {
+  const button = element("button", `icon-button ${className}`, "");
+  button.type = "button";    // otherwise it would submit the form it is in
+  button.dataset.tip = tip;
+  button.setAttribute("aria-label", tip);
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.append(document.createElementNS("http://www.w3.org/2000/svg", "use"));
+  svg.firstChild.setAttribute("href", `icons.svg#${icon}`);
+  button.append(svg);
+  button.addEventListener("click", onClick);
+  return button;
+}
+
 /** Creates the areas and one frame for every company with a card for each of its jobs. */
 function build() {
   world.replaceChildren();
@@ -77,12 +91,14 @@ function build() {
   for (const company of companies) {
     company.button = element("section", "frame", "");
     const name = element("button", "name", company.name);
+    name.dataset.tip = "Drag to move, click for details";
     name.addEventListener("click", () => showDetails(company));
     company.button.append(name);
     for (const job of jobs.filter(j => j.company_id === company.id)) {
       job.button = element("button", `job ${job.status}`, "");
       job.button.append(element("b", "", job.title), element("span", "", shortStatus(job)));
       job.button.addEventListener("click", () => showDetails(job));
+      makeDraggable(job.button, job.button, () => startCarrying(job.button, () => trashJob(job)));
       acceptFiles(job.button, files => showUpload(job, files));
       company.button.append(job.button);
     }
@@ -116,12 +132,14 @@ function startMovingCompany(company) {
     moveExactly(dx, dy) { company.x = from.x + dx; company.y = from.y + dy; },
     undo() { company.x = x; company.y = y; },
     save: () => request(`/api/companies/${company.id}/position`, "PUT", { x: company.x, y: company.y }),
+    trash: () => moveToTrash(`/api/companies/${company.id}`, `All jobs of ${company.name} are`),
   };
 }
 
 /**
  * Lets you drag a node by its handle. start() runs when you press the mouse and returns what this drag does:
- * move(dx, dy) in board units, undo() and save(). A short click still opens what is under the mouse.
+ * move(dx, dy) in board units, undo(), save() and, if it may end in the trash, trash(). Without save() everything
+ * goes back to its place. A short click still opens what is under the mouse.
  */
 function makeDraggable(handle, node, start) {
   let dragged = false;
@@ -143,20 +161,31 @@ function makeDraggable(handle, node, start) {
       if (!dragged && Math.hypot(dx, dy) < 6) return;    // a small tremble is still a click
       dragged = true;
       node.classList.add("dragged");
-      drag.move(dx / view.zoom, dy / view.zoom);
+      hideTip();
+      drag.move(dx / view.zoom, dy / view.zoom, e);
       place();
+      showTrashTarget(Boolean(drag.trash), e);
     });
     listen("pointercancel", () => {
       end.abort();
       node.classList.remove("dragged");
+      showTrashTarget(false);
       drag.undo();
       place();
     });
-    listen("pointerup", async () => {
+    listen("pointerup", async e => {
       end.abort();
       node.classList.remove("dragged");
+      showTrashTarget(false);
       if (!dragged) return;
       setTimeout(() => { dragged = false; });    // after the click that the browser reports now
+      const intoTrash = drag.trash && isOver(trashButton, e);
+      if (intoTrash || !drag.save) {
+        drag.undo();    // first back to the old place, so that it is there again after a restore
+        place();
+        if (intoTrash) await drag.trash();
+        return;
+      }
       try {
         await drag.save();
         message.textContent = "";
@@ -169,6 +198,38 @@ function makeDraggable(handle, node, start) {
   });
   // After dragging, the browser also reports a click. We catch it before it opens anything.
   handle.addEventListener("click", e => { if (dragged) e.stopPropagation(); }, true);
+}
+
+function isOver(node, e) {
+  const box = node.getBoundingClientRect();
+  return e.clientX > box.left && e.clientX < box.right && e.clientY > box.top && e.clientY < box.bottom;
+}
+
+/** While you drag something, the trash can grows. It lights up when you are above it. */
+function showTrashTarget(visible, e) {
+  trashButton.classList.toggle("waiting", visible);
+  trashButton.classList.toggle("over", visible && isOver(trashButton, e));
+}
+
+/** Cards and documents stay where they are, a copy follows the mouse. The trash is the only place to drop it. */
+function startCarrying(node, trash) {
+  const box = node.getBoundingClientRect();
+  let copy = null;
+  return {
+    move(dx, dy, e) {
+      if (!copy) {
+        copy = node.cloneNode(true);
+        copy.classList.add("carried");
+        copy.style.width = `${node.offsetWidth}px`;
+        const host = details.contains(node) ? details : document.body;    // where its styles apply
+        host.append(copy);
+      }
+      const scale = Math.min(box.width, 220) / node.offsetWidth;
+      copy.style.transform = `translate(${e.clientX}px, ${e.clientY}px) scale(${scale}) translate(-50%, -50%)`;
+    },
+    undo() { copy?.remove(); },
+    trash,
+  };
 }
 
 /* ---------- Moving and zooming the view ---------- */
@@ -285,17 +346,15 @@ function closeDetails() {
 function showDetails(entry) {
   closeDetails();
   entry.button.classList.add("selected");
-  const close = element("button", "close", "Close");
-  close.addEventListener("click", closeDetails);
+  const close = iconButton("close", "x-lg", "Close", closeDetails);
   details.replaceChildren(close);
   details.scrollTop = 0;
 
   if (jobs.includes(entry)) {
-    const edit = element("button", "edit", "Edit");
-    edit.addEventListener("click", () => showJobForm(entry));
-    const remove = element("button", "edit", "Delete");
-    remove.addEventListener("click", () => moveToTrash(entry));
-    details.append(edit, remove);
+    details.append(
+      iconButton("", "pencil", "Edit", () => showJobForm(entry)),
+      iconButton("", "trash3", "Move to trash", () => trashJob(entry)),
+    );
   }
   if (companies.includes(entry)) {
     details.append(element("h2", "", entry.name), element("p", "", entry.note ?? ""));
@@ -330,6 +389,12 @@ function showDetails(entry) {
     details.append(uploadArea(files => showUpload(entry, files)));
     if (sharedDocuments.length) {
       details.append(element("h3", "", "Shared documents"), ...sharedDocuments.map(doc => includedRow(entry, doc)));
+    }
+    if (entry.documents.length || sharedDocuments.length) {
+      const prepare = element("button", "save", "Prepare upload");
+      prepare.dataset.tip = "Choose the PDFs for a job portal. They are put into one folder that opens in Finder.";
+      prepare.addEventListener("click", () => showUploadChoice(entry));
+      details.append(prepare);
     }
     for (const [title, text] of [
       ["Why it fits", entry.fit], ["Drawback", entry.drawback], ["Note", entry.note], ["Job description", entry.description],
@@ -405,9 +470,7 @@ function showJobForm(job) {
   closeDetails();
   const form = element("form", "", "");
   const save = element("button", "save", "Save job");
-  const cancel = element("button", "close", "Cancel");
-  cancel.type = "button";    // otherwise it would submit the form
-  cancel.addEventListener("click", () => job ? showDetails(job) : closeDetails());
+  const cancel = iconButton("close", "x-lg", "Cancel", () => job ? showDetails(job) : closeDetails());
 
   form.append(cancel, element("h2", "", job ? "Edit job" : "Add job"));
   if (!job) form.append(...companyFields(), statusField());
@@ -452,10 +515,11 @@ function fileRow(doc, address) {
 }
 
 /** Adds a checkbox to the row. save(checked) sends the change to the server. */
-function addCheckbox(row, text, checked, save) {
+function addCheckbox(row, text, tip, checked, save) {
   const box = Object.assign(document.createElement("input"), { type: "checkbox", checked });
   const label = element("label", "", text);
   label.prepend(box);
+  label.dataset.tip = tip;
   row.append(label);
   row.classList.toggle("ticked", checked);
   box.addEventListener("change", async () => {
@@ -479,7 +543,7 @@ function documentCard(job, doc, index, count) {
   row.classList.add("page");
   row.classList.toggle("older", index > 0);
   const link = row.querySelector("a");
-  link.title = fileName(doc);
+  link.dataset.tip = "Open the PDF";
   link.textContent = "";
   const picture = Object.assign(document.createElement("img"), { src: `/documents/${doc.id}/preview`, alt: "" });
   picture.addEventListener("error", () => picture.replaceWith(element("i", "", "No preview")));
@@ -489,24 +553,13 @@ function documentCard(job, doc, index, count) {
     const letter = String.fromCharCode(65 + count - 1 - index);
     row.prepend(element("strong", "", index === 0 ? `Version ${letter}, newest` : `Version ${letter}`));
   }
-  addCheckbox(row, "Sent", Boolean(doc.sent), async sent => {
+  addCheckbox(row, "Sent", "This version went to the company", Boolean(doc.sent), async sent => {
     await request(`/api/documents/${doc.id}/sent`, "PUT", { sent });
     doc.sent = sent;
   });
-  const remove = element("button", "", "Remove");
-  remove.addEventListener("click", async () => {
-    remove.disabled = true;
-    try {
-      await request(`/api/documents/${doc.id}`, "DELETE");
-    } catch {
-      remove.disabled = false;
-      message.textContent = "The document was not removed. Is the server still running?";
-      return;
-    }
-    await load();
-    showDetails(jobs.find(j => j.id === job.id));
-    message.textContent = `“${fileName(doc)}” is in the trash. You can restore it there.`;
-  });
+  const remove = iconButton("", "trash3", "Move to trash", () => trashDocument(job, doc));
+  makeDraggable(row, row, () => startCarrying(row, () => trashDocument(job, doc)));
+  row.addEventListener("dragstart", e => e.preventDefault());    // the browser would drag the link instead
   row.append(remove);
   return row;
 }
@@ -514,7 +567,7 @@ function documentCard(job, doc, index, count) {
 /** A shared document inside a job. The tick belongs to this job only. */
 function includedRow(job, doc) {
   const ticked = job.shared_documents.includes(doc.id);
-  return addCheckbox(fileRow(doc, "/shared-documents"), "Included", ticked, async included => {
+  return addCheckbox(fileRow(doc, "/shared-documents"), "Included", "This company received the document", ticked, async included => {
     await request(`/api/jobs/${job.id}/shared-documents/${doc.id}`, "PUT", { included });
     job.shared_documents = job.shared_documents.filter(id => id !== doc.id).concat(included ? doc.id : []);
   });
@@ -567,9 +620,7 @@ function showUpload(job, files) {
   job.button.classList.add("selected");
   const form = element("form", "", "");
   const save = element("button", "save", pdfs.length === 1 ? "Save document" : `Save ${pdfs.length} documents`);
-  const cancel = element("button", "close", "Cancel");
-  cancel.type = "button";
-  cancel.addEventListener("click", () => showDetails(job));
+  const cancel = iconButton("close", "x-lg", "Cancel", () => showDetails(job));
   form.append(cancel, element("h2", "", `Add to “${job.title}”`));
   const rows = pdfs.map(file => {
     const select = document.createElement("select");
@@ -607,6 +658,58 @@ function showUpload(job, files) {
   save.focus();
 }
 
+/* ---------- Uploading to a job portal ---------- */
+
+/** Asks which PDFs the portal wants. The server copies them into the upload folder and opens it. */
+function showUploadChoice(job) {
+  closeDetails();
+  job.button.classList.add("selected");
+  const form = element("form", "", "");
+  const save = element("button", "save", "Open upload folder");
+  const choice = (title, documents, name, isChosen) => documents.length ? [
+    element("h3", "", title),
+    ...documents.map(doc => {
+      const label = element("label", "choice", "");
+      const box = Object.assign(document.createElement("input"), { type: "checkbox", name, value: doc.id, checked: isChosen(doc) });
+      const date = doc.added_on ? `Added ${formatDate(doc.added_on)}` : "Date unknown";
+      label.append(box, element("strong", "", fileName(doc)), element("span", "", date));
+      return label;
+    }),
+  ] : [];
+  const newest = Object.keys(KIND).map(kind => job.documents.find(doc => doc.kind === kind));    // the newest come first
+  form.append(
+    iconButton("close", "x-lg", "Cancel", () => showDetails(job)),
+    element("h2", "", `Upload for “${job.title}”`),
+    element("p", "", "The chosen PDFs replace the ones in your upload folder. The originals stay where they are."),
+    ...choice("Documents", job.documents, "documents", doc => newest.includes(doc)),
+    ...choice("Shared documents", sharedDocuments, "shared_documents", doc => job.shared_documents.includes(doc.id)),
+    save,
+  );
+  const update = () => { save.disabled = !form.querySelector(":checked"); };
+  form.addEventListener("change", update);
+  update();
+
+  form.addEventListener("submit", async e => {
+    e.preventDefault();
+    save.disabled = true;
+    const ids = name => new FormData(form).getAll(name).map(Number);
+    const data = { documents: ids("documents"), shared_documents: ids("shared_documents") };
+    try {
+      const { folder, opened } = await request(`/api/jobs/${job.id}/upload-folder`, "POST", data);
+      const count = data.documents.length + data.shared_documents.length;
+      const ready = count === 1 ? "1 PDF is ready" : `${count} PDFs are ready`;
+      message.textContent = opened ? `${ready}. Drag from Finder into the portal.` : `${ready} in ${folder}`;
+    } catch {
+      message.textContent = "The upload folder was not filled. Does every file still exist, and is the server still running?";
+    }
+    update();
+  });
+  details.replaceChildren(form);
+  details.hidden = false;
+  details.scrollTop = 0;
+  save.focus();
+}
+
 // A file dropped next to a job must not replace the whole page
 addEventListener("dragover", e => e.preventDefault());
 addEventListener("drop", e => e.preventDefault());
@@ -615,8 +718,7 @@ addEventListener("drop", e => e.preventDefault());
 
 function showSharedDocuments() {
   closeDetails();
-  const close = element("button", "close", "Close");
-  close.addEventListener("click", closeDetails);
+  const close = iconButton("close", "x-lg", "Close", closeDetails);
   details.replaceChildren(
     close,
     element("h2", "", "Shared documents"),
@@ -657,8 +759,9 @@ const areaFacts = ({ title, color, x, y, width, height }) => ({ title, color, x,
 function buildArea(area) {
   area.button = element("section", `area ${area.color}`, "");
   const title = element("button", "", area.title);
+  title.dataset.tip = "Drag to move, click to edit";
   const corner = element("div", "corner", "");
-  corner.title = "Drag to resize";
+  corner.dataset.tip = "Drag to resize";
   area.button.append(title, corner);
   area.button.addEventListener("click", () => showArea(area));
   makeDraggable(area.button, area.button, () => startMovingArea(area));
@@ -691,6 +794,7 @@ function startMovingArea(area) {
       ...areaFacts(area),
       companies: passengers.map(({ company: { id, x, y } }) => ({ id, x, y })),
     }),
+    trash: () => trashArea(area),
   };
 }
 
@@ -728,8 +832,7 @@ async function addArea() {
 function showArea(area) {
   closeDetails();
   area.button.classList.add("selected");
-  const close = element("button", "close", "Close");
-  close.addEventListener("click", closeDetails);
+  const close = iconButton("close", "x-lg", "Close", closeDetails);
 
   const change = async facts => {
     try {
@@ -759,22 +862,10 @@ function showArea(area) {
     return input;
   }));
 
-  const remove = element("button", "danger", "Delete area");
-  remove.addEventListener("click", async () => {
-    if (!confirm(`Delete the area “${area.title}”? The companies on it stay.`)) return;
-    try {
-      await request(`/api/areas/${area.id}`, "DELETE");
-      closeDetails();
-      await load();
-      message.textContent = "";
-    } catch {
-      message.textContent = "The area was not deleted. Is the server still running?";
-    }
-  });
   details.replaceChildren(
-    close, element("h2", "", "Area"), field("Title", title), colors,
+    close, iconButton("", "trash3", "Move to trash", () => trashArea(area)),
+    element("h2", "", "Area"), field("Title", title), colors,
     element("p", "", "Drag companies onto the area. When you move it, they move along. Drag its lower right corner to resize it."),
-    remove,
   );
   details.hidden = false;
   details.scrollTop = 0;
@@ -782,24 +873,32 @@ function showArea(area) {
 
 /* ---------- Trash ---------- */
 
-/** No question first: the job can be restored. */
-async function moveToTrash(job) {
+/** Asks no question first, because everything can be restored. Returns whether it worked. */
+async function moveToTrash(address, what) {
   try {
-    await request(`/api/jobs/${job.id}`, "DELETE");
+    await request(address, "DELETE");
     closeDetails();
     await load();
-    message.textContent = `“${job.title}” is in the trash. You can restore it there.`;
+    message.textContent = `${what} in the trash. You can restore everything there.`;
+    return true;
   } catch {
-    message.textContent = "The job was not deleted. Is the server still running?";
+    message.textContent = "Nothing was moved to the trash. Is the server still running?";
+    return false;
   }
+}
+
+const trashJob = job => moveToTrash(`/api/jobs/${job.id}`, `“${job.title}” is`);
+const trashArea = area => moveToTrash(`/api/areas/${area.id}`, `The area “${area.title}” is`);
+
+async function trashDocument(job, doc) {
+  if (await moveToTrash(`/api/documents/${doc.id}`, `“${fileName(doc)}” is`)) showDetails(jobs.find(j => j.id === job.id));
 }
 
 function showTrash() {
   closeDetails();
-  const close = element("button", "close", "Close");
-  close.addEventListener("click", closeDetails);
+  const close = iconButton("close", "x-lg", "Close", closeDetails);
   details.replaceChildren(close, element("h2", "", "Trash"));
-  if (!trash.jobs.length && !trash.documents.length) details.append(element("p", "", "The trash is empty."));
+  if (!trash.jobs.length && !trash.documents.length && !trash.areas.length) details.append(element("p", "", "The trash is empty."));
   if (trash.jobs.length) {
     details.append(element("h3", "", "Jobs"), ...trash.jobs.map(job =>
       trashRow(job.title, job.company, job.days_left, `/api/trash/jobs/${job.id}`)));
@@ -807,6 +906,10 @@ function showTrash() {
   if (trash.documents.length) {
     details.append(element("h3", "", "Documents"), ...trash.documents.map(doc =>
       trashRow(fileName(doc), `${doc.company}: ${doc.job}`, doc.days_left, `/api/trash/documents/${doc.id}`)));
+  }
+  if (trash.areas.length) {
+    details.append(element("h3", "", "Areas"), ...trash.areas.map(area =>
+      trashRow(area.title, "Area", area.days_left, `/api/trash/areas/${area.id}`)));
   }
   details.hidden = false;
   details.scrollTop = 0;
@@ -837,18 +940,55 @@ function trashRow(name, origin, daysLeft, address) {
   return row;
 }
 
+/* ---------- Tooltips ---------- */
+
+// Everything with a data-tip gets a tooltip, after a short moment or right away when you get there with the keyboard
+const tip = document.getElementById("tip");
+let tipTimer;
+
+function hideTip() {
+  clearTimeout(tipTimer);
+  tip.hidden = true;
+}
+
+function showTip(node) {
+  if (!node.isConnected) return;
+  const box = node.getBoundingClientRect();
+  tip.textContent = node.dataset.tip;
+  tip.hidden = false;
+  const below = box.bottom + 8 + tip.offsetHeight < innerHeight;
+  const left = Math.min(box.left + box.width / 2 - tip.offsetWidth / 2, innerWidth - tip.offsetWidth - 8);
+  tip.style.left = `${Math.max(8, left)}px`;
+  tip.style.top = `${below ? box.bottom + 8 : box.top - 8 - tip.offsetHeight}px`;
+}
+
+addEventListener("pointerover", e => {
+  hideTip();
+  const node = e.target.closest?.("[data-tip]");
+  if (node && e.buttons === 0 && e.pointerType === "mouse") tipTimer = setTimeout(() => showTip(node), 450);
+});
+addEventListener("focusin", e => {
+  hideTip();
+  if (e.target.matches("[data-tip]:focus-visible")) showTip(e.target);
+});
+for (const type of ["pointerdown", "wheel", "focusout", "blur"]) addEventListener(type, hideTip, { capture: true, passive: true });
+
 /* ---------- Light and dark ---------- */
 
 const themeButton = document.getElementById("theme");
 
 function setTheme(theme) {
   document.documentElement.dataset.theme = theme;    // style.css has one block of colors for each value
-  themeButton.textContent = theme === "dark" ? "Light mode" : "Dark mode";
+  const other = theme === "dark" ? ["sun", "Light mode"] : ["moon-stars", "Dark mode"];    // shows what a click does
+  themeButton.querySelector("use").setAttribute("href", `icons.svg#${other[0]}`);
+  themeButton.dataset.tip = other[1];
+  themeButton.setAttribute("aria-label", other[1]);
 }
 
 themeButton.addEventListener("click", () => {
   const theme = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
   setTheme(theme);
+  hideTip();
   localStorage.setItem("theme", theme);    // stays in this browser, it is a matter of taste and not application data
 });
 // Until you choose, follow the setting of the computer
@@ -858,7 +998,7 @@ setTheme(localStorage.getItem("theme") ?? (matchMedia("(prefers-color-scheme: da
 
 document.getElementById("add-area").addEventListener("click", addArea);
 document.getElementById("open-shared").addEventListener("click", showSharedDocuments);
-document.getElementById("open-trash").addEventListener("click", showTrash);
+trashButton.addEventListener("click", showTrash);
 
 document.getElementById("add-job").addEventListener("click", () => showJobForm());
 

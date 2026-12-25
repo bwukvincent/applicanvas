@@ -34,3 +34,13 @@ def save_pdf(folder, file_name, data):
         except FileExistsError:
             continue
     raise OSError(f"Too many files called {stem}.pdf")
+
+
+def fill_upload_folder(folder, paths):
+    """Replaces the PDFs in the upload folder with copies of these files. The originals stay untouched."""
+    files = [(path.name, path.read_bytes()) for path in paths]    # read first: if one is missing, nothing is replaced
+    folder.mkdir(exist_ok=True)
+    for old in folder.glob("*.pdf"):
+        old.unlink()
+    for name, data in files:
+        save_pdf(folder, name, data)
