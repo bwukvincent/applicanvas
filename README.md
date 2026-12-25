@@ -1,2 +1,19 @@
-# bewerbungs-app
-Visualization of work-applications 
+# Bewerbungs-App
+
+Lokale Übersicht über Bewerbungen. Angaben liegen in SQLite, PDFs als normale Dateien im Ordner,
+ein kleiner FastAPI-Server liefert beides an den Browser. Alle Firmen in `beispieldaten/` sind erfunden.
+
+Benötigt Python ab 3.11.
+
+    python3 -m venv .venv
+    source .venv/bin/activate
+    pip install -r requirements.txt
+
+    python3 beispiel.py    # Datenbank mit Beispielen füllen
+    python3 server.py      # danach http://127.0.0.1:8000/docs öffnen
+    python3 pruefen.py     # fehlende Dateien melden
+
+`server.py` und `pruefen.py` nehmen einen anderen Datenordner als Argument. Echte Daten gehören
+in einen Ordner außerhalb dieses Repos.
+
+Der Code stammt von Claude, die Entscheidungen zum Aufbau von mir.
