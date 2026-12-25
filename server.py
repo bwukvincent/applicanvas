@@ -12,7 +12,7 @@ import uvicorn
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, HttpUrl, field_validator
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from database import (
@@ -29,8 +29,10 @@ from database import (
     move_company,
     move_job,
     next_redo,
+    prepare,
     redo_status,
     undo_status,
+    update_job,
 )
 
 FOLDER = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).parent / "sample_data"
@@ -50,13 +52,30 @@ class StatusChange(BaseModel):
     status: str
 
 
-class NewJob(BaseModel):
-    """What the form sends. Company and title are required, spaces around the text are removed."""
+class JobFacts(BaseModel):
+    """What the form sends. Only the title is required, everything else may stay empty."""
     model_config = ConfigDict(str_strip_whitespace=True)
-    company: str = Field(min_length=1)
     title: str = Field(min_length=1)
     location: str | None = None
     start_date: date | None = None
+    url: HttpUrl | None = None    # only http and https, so a click on it can never run code
+    contact: str | None = None
+    salary: str | None = None
+    priority: int | None = Field(default=None, ge=1)
+    description: str | None = None
+    fit: str | None = None
+    drawback: str | None = None
+    note: str | None = None
+
+    @field_validator("*", mode="before")
+    @classmethod
+    def empty_means_none(cls, value):
+        """A form sends empty fields as "". In the database, empty is always NULL."""
+        return None if isinstance(value, str) and not value.strip() else value
+
+
+class NewJob(JobFacts):
+    company: str = Field(min_length=1)
     status: str = "idea"
 
 
@@ -83,18 +102,21 @@ def list_jobs():
 
 @app.post("/api/jobs", status_code=201)
 def create_job(new: NewJob):
-    start_date = new.start_date.isoformat() if new.start_date else None
     with closing(connect(FOLDER)) as db:
         try:
             with db:    # all or nothing: if the job is rejected, a new company is not kept either
                 company_id = find_or_add_company(db, new.company)
-                job_id = add_job(
-                    db, company_id, new.title, new.location or None, start_date,
-                    new.status, date.today().isoformat(),
-                )
+                job_id = add_job(db, company_id, new.model_dump(mode="json"), new.status, date.today().isoformat())
         except sqlite3.IntegrityError:
             raise HTTPException(422, "This status does not exist.")
     return {"id": job_id}
+
+
+@app.put("/api/jobs/{job_id}", status_code=204)
+def edit_job(job_id: int, facts: JobFacts):
+    with closing(connect(FOLDER)) as db, db:
+        if not update_job(db, job_id, facts.model_dump(mode="json")):
+            raise HTTPException(404, "This job does not exist.")
 
 
 @app.get("/documents/{document_id}")
@@ -166,4 +188,6 @@ app.mount("/", StaticFiles(directory=Path(__file__).parent / "map", html=True))
 if __name__ == "__main__":
     if not FOLDER.is_dir():
         sys.exit(f"This folder does not exist: {FOLDER}")
+    with closing(connect(FOLDER)) as db:
+        prepare(db)
     uvicorn.run(app, host="127.0.0.1", port=8000)    # 127.0.0.1: only this computer

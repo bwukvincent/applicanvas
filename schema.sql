@@ -1,4 +1,5 @@
--- Blueprint of the database. The PDFs stay in the folder, this only stores where they are.
+-- First version of the database. Later changes are in migrations/, so that existing data survives them.
+-- The PDFs stay in the folder, this only stores where they are.
 
 CREATE TABLE IF NOT EXISTS company (
     id    INTEGER PRIMARY KEY,

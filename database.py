@@ -3,15 +3,33 @@ import sqlite3
 from pathlib import Path
 
 SCHEMA = Path(__file__).parent / "schema.sql"
+MIGRATIONS = Path(__file__).parent / "migrations"
+
+# The columns of a job that the form fills in
+JOB_FACTS = (
+    "title", "location", "start_date", "url", "contact", "salary", "priority",
+    "description", "fit", "drawback", "note",
+)
 
 
 def connect(data_folder):
-    """Opens the database in the data folder and creates missing tables."""
+    """Opens the database in the data folder."""
     db = sqlite3.connect(Path(data_folder) / "applications.db")
     db.row_factory = sqlite3.Row              # columns by name: row["title"] instead of row[2]
     db.execute("PRAGMA foreign_keys = ON")    # SQLite does not check foreign keys otherwise
-    db.executescript(SCHEMA.read_text(encoding="utf-8"))
     return db
+
+
+def prepare(db):
+    """Creates the tables and applies every migration this database does not have yet. Runs once at the start."""
+    db.executescript(SCHEMA.read_text(encoding="utf-8"))
+    done = db.execute("PRAGMA user_version").fetchone()[0]    # a number SQLite keeps in the file for us
+    for file in sorted(MIGRATIONS.glob("*.sql")):
+        number = int(file.name[:3])
+        if number > done:
+            # One transaction: either the whole migration counts or nothing of it
+            sql = file.read_text(encoding="utf-8")
+            db.executescript(f"BEGIN;\n{sql}\nPRAGMA user_version = {number};\nCOMMIT;")
 
 
 def add_company(db, name, note):
@@ -24,14 +42,29 @@ def find_or_add_company(db, name):
     return company["id"] if company else add_company(db, name, None)
 
 
-def add_job(db, company_id, title, location, start_date, status, since):
-    """Adds the job and its first status. Without a status it would be missing on the map."""
+def add_job(db, company_id, facts, status, since):
+    """Adds the job and its first status. Without a status it would be missing on the map.
+
+    facts maps column names from JOB_FACTS to values. Whatever is missing stays empty.
+    """
+    # Only the fixed names from JOB_FACTS become part of the SQL text, the values go in through "?"
+    columns = ", ".join(JOB_FACTS)
+    marks = ", ".join("?" for _ in JOB_FACTS)
     job_id = db.execute(
-        "INSERT INTO job (company_id, title, location, start_date) VALUES (?, ?, ?, ?)",
-        (company_id, title, location, start_date),
+        f"INSERT INTO job (company_id, {columns}) VALUES (?, {marks})",
+        (company_id, *(facts.get(name) for name in JOB_FACTS)),
     ).lastrowid
     add_status(db, job_id, status, since)
     return job_id
+
+
+def update_job(db, job_id, facts):
+    """Replaces all facts of a job. Returns False if the job does not exist."""
+    assignments = ", ".join(f"{name} = ?" for name in JOB_FACTS)
+    return db.execute(
+        f"UPDATE job SET {assignments} WHERE id = ?",
+        (*(facts.get(name) for name in JOB_FACTS), job_id),
+    ).rowcount == 1
 
 
 def add_status(db, job_id, status, since):

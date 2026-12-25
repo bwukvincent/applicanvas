@@ -1,7 +1,7 @@
 """Fills the database with invented jobs. Running it once is enough."""
 from pathlib import Path
 
-from database import add_company, add_document, add_job, add_status, all_jobs, connect
+from database import add_company, add_document, add_job, add_status, all_jobs, connect, prepare
 
 FOLDER = Path(__file__).parent / "sample_data"
 
@@ -31,7 +31,23 @@ JOBS = [
      [("sent", "2026-11-25"), ("rejected", "2026-12-18")]),
 ]
 
+# Further facts, only for some jobs: everything here is optional
+DETAILS = {
+    "AI Assistants Internship": {
+        "url": "https://example.com/jobs/ai-assistants",
+        "contact": "Robin Example, jobs@example.com",
+        "salary": "2,100 € a month",
+        "priority": 1,
+        "description": "Tasks\n- Build assistants that answer questions about manuals\n- Test prototypes with the service team\n\n"
+                       "Requirements\n- First experience with Python\n- Good English",
+        "fit": "AI is the actual project here, not a side task.",
+        "drawback": "Hamburg means moving.",
+    },
+    "Automation Internship": {"priority": 2, "note": "Ask about remote days."},
+}
+
 db = connect(FOLDER)
+prepare(db)
 if all_jobs(db):
     print("The sample data is already there.")
 else:
@@ -39,7 +55,8 @@ else:
         company_ids = {name: add_company(db, name, note) for name, note in COMPANIES}
         for company, title, location, start_date, subfolder, history in JOBS:
             first, *later = history
-            job_id = add_job(db, company_ids[company], title, location, start_date, *first)
+            facts = {"title": title, "location": location, "start_date": start_date, **DETAILS.get(title, {})}
+            job_id = add_job(db, company_ids[company], facts, *first)
             for status, since in later:
                 add_status(db, job_id, status, since)
             if subfolder:

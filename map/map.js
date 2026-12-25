@@ -249,7 +249,13 @@ function showDetails(entry) {
   const close = element("button", "close", "Close");
   close.addEventListener("click", closeDetails);
   details.replaceChildren(close);
+  details.scrollTop = 0;
 
+  if (jobs.includes(entry)) {
+    const edit = element("button", "edit", "Edit");
+    edit.addEventListener("click", () => showJobForm(entry));
+    details.append(edit);
+  }
   if (companies.includes(entry)) {
     details.append(element("h2", "", entry.name), element("p", "", entry.note ?? ""));
   } else {
@@ -257,14 +263,29 @@ function showDetails(entry) {
       element("h2", "", entry.title),
       element("p", "", `${entry.company}, ${entry.location ?? "location open"}`),
       element("p", "", `Start: ${entry.start_date ? formatDate(entry.start_date) : "open"}`),
-      statusSelect(entry),
-      undoRedoButtons(entry),
     );
+    // Empty facts are left out
+    if (entry.salary) details.append(element("p", "", `Salary: ${entry.salary}`));
+    if (entry.priority) details.append(element("p", "", `Priority: ${entry.priority}`));
+    if (entry.contact) details.append(element("p", "", `Contact: ${entry.contact}`));
+    if (entry.url) {
+      const link = element("a", "", "Open posting");
+      link.href = entry.url;
+      link.target = "_blank";
+      link.rel = "noreferrer";    // the other site does not learn where the click came from
+      details.append(link);
+    }
+    details.append(statusSelect(entry), undoRedoButtons(entry));
     for (const doc of entry.documents) {
       const link = element("a", "", `Open ${KIND[doc.kind]}`);
       link.href = `/documents/${doc.id}`;
       link.target = "_blank";
       details.append(link);
+    }
+    for (const [title, text] of [
+      ["Why it fits", entry.fit], ["Drawback", entry.drawback], ["Note", entry.note], ["Job description", entry.description],
+    ]) {
+      if (text) details.append(element("h3", "", title), element("p", "long", text));
     }
     const history = element("ul", "", "");
     for (const change of entry.history) history.append(element("li", "", `${formatDate(change.since)}: ${STATUS[change.status]}`));
@@ -273,7 +294,22 @@ function showDetails(entry) {
   details.hidden = false;
 }
 
-/* ---------- Adding a job ---------- */
+/* ---------- Adding and editing a job ---------- */
+
+// Every field of the form: name in the database, label, type
+const FACTS = [
+  ["title", "Title", "text"],
+  ["location", "Location", "text"],
+  ["start_date", "Start date", "date"],
+  ["url", "Link to the posting", "url"],
+  ["description", "Job description", "textarea"],
+  ["contact", "Contact", "text"],
+  ["salary", "Salary", "text"],
+  ["priority", "Priority (1 = first choice)", "number"],
+  ["fit", "Why it fits", "textarea"],
+  ["drawback", "Drawback", "textarea"],
+  ["note", "Note", "textarea"],
+];
 
 function field(label, input) {
   const wrapper = element("label", "field", label);
@@ -281,70 +317,80 @@ function field(label, input) {
   return wrapper;
 }
 
-function input(name, settings = {}) {
-  return Object.assign(document.createElement("input"), { name, autocomplete: "off", ...settings });
+function factField([name, label, type], job) {
+  const input = document.createElement(type === "textarea" ? "textarea" : "input");
+  if (type !== "textarea") input.type = type;
+  if (type === "number") input.min = 1;
+  input.name = name;
+  input.autocomplete = "off";
+  input.required = name === "title";
+  input.value = job?.[name] ?? "";
+  return field(label, input);
 }
 
-function showJobForm() {
-  closeDetails();
-  const form = element("form", "", "");
-
-  // The browser suggests the known companies while you type. Any other name is allowed too.
+/** The company field. The browser suggests known companies while you type, any other name is allowed too. */
+function companyFields() {
   const suggestions = document.createElement("datalist");
   suggestions.id = "companies";
   suggestions.append(...companies.map(c => new Option(c.name, c.name)));
-  const company = input("company", { required: true });
-  company.setAttribute("list", "companies");
+  const input = Object.assign(document.createElement("input"), { name: "company", autocomplete: "off", required: true });
+  input.setAttribute("list", "companies");
   const hint = element("p", "hint", "");
   hint.setAttribute("role", "status");
-  company.addEventListener("input", () => {
-    const name = company.value.trim();
+  input.addEventListener("input", () => {
+    const name = input.value.trim();
     const known = companies.some(c => c.name.toLowerCase() === name.toLowerCase());
     hint.textContent = name && !known ? `“${name}” is new and will be added to your companies.` : "";
   });
+  return [field("Company", input), suggestions, hint];
+}
 
-  const status = Object.assign(document.createElement("select"), { name: "status" });
-  for (const [value, text] of Object.entries(STATUS)) status.add(new Option(text, value));
+function statusField() {
+  const select = Object.assign(document.createElement("select"), { name: "status" });
+  for (const [value, text] of Object.entries(STATUS)) select.add(new Option(text, value));
+  return field("Status", select);
+}
+
+/** Without a job the form adds a new one, with a job it edits that one. */
+function showJobForm(job) {
+  closeDetails();
+  const form = element("form", "", "");
   const save = element("button", "save", "Save job");
   const cancel = element("button", "close", "Cancel");
   cancel.type = "button";    // otherwise it would submit the form
-  cancel.addEventListener("click", closeDetails);
+  cancel.addEventListener("click", () => job ? showDetails(job) : closeDetails());
 
-  form.append(
-    cancel, element("h2", "", "Add job"),
-    field("Company", company), suggestions, hint,
-    field("Title", input("title", { required: true })),
-    field("Location", input("location")),
-    field("Start date", input("start_date", { type: "date" })),
-    field("Status", status),
-    save,
-  );
+  form.append(cancel, element("h2", "", job ? "Edit job" : "Add job"));
+  if (!job) form.append(...companyFields(), statusField());
+  form.append(...FACTS.map(fact => factField(fact, job)), save);
+
   form.addEventListener("submit", async e => {
     e.preventDefault();    // stay on the page instead of loading a new one
     save.disabled = true;
     const data = Object.fromEntries(new FormData(form));
-    data.start_date ||= null;    // an empty date field means: still open
-    let id;
+    let id = job?.id;
     try {
-      ({ id } = await request("/api/jobs", "POST", data));
+      if (job) await request(`/api/jobs/${id}`, "PUT", data);
+      else ({ id } = await request("/api/jobs", "POST", data));
     } catch {
       save.disabled = false;    // the form stays open, nothing you typed is lost
-      message.textContent = "The job was not saved. Are company and title filled in, and is the server running?";
+      message.textContent = "The job was not saved. Is the link complete (https://…), and is the server still running?";
       return;
     }
     message.textContent = "";
     await load();
-    showAll();
+    if (!job) showAll();
     showDetails(jobs.find(j => j.id === id));
   });
   details.replaceChildren(form);
   details.hidden = false;
-  company.focus();
+  details.scrollTop = 0;
+  form.querySelector("input").focus();
 }
 
 /* ---------- Start ---------- */
 
-document.getElementById("add-job").addEventListener("click", showJobForm);
+document.getElementById("add-job").addEventListener("click", () => showJobForm());
 
 document.getElementById("show-all").addEventListener("click", showAll);
 document.getElementById("rearrange").addEventListener("click", async () => {
