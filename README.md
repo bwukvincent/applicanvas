@@ -1,46 +1,117 @@
 # Application Map
 
-A local app that shows job applications on a whiteboard: companies, jobs, status history and the documents
-that belong to them. Facts are stored in SQLite, PDFs stay normal files in a folder, and a small
-FastAPI server delivers both to the browser. All companies in `sample_data/` are invented.
+A local app that shows all your job applications on one large whiteboard: companies, jobs, their status and the documents
+that belong to them.
 
-The first page of every PDF is drawn as a preview with pypdfium2.
+![The board: one frame per company, its jobs as cards in the color of their status, and a blue area called "Send this week"](docs/board.png)
 
-Requires Python 3.11 or newer.
+I built it because my cover letters were scattered over chats, folders and downloads, and I kept losing track of which
+version was the newest and which one I had sent. All companies and people in the pictures and in `sample_data/` are invented.
+
+## What it does
+
+- **Whiteboard:** every company is a frame, its jobs are cards inside. Drag frames wherever you like, zoom and pan. Frames
+  you have never moved arrange themselves.
+- **Areas:** draw colored fields such as "Send this week". Companies on an area move along with it.
+- **Status with history:** idea, ready to send, sent, interview, offer, rejected or paused. Every change keeps its date, with
+  undo and redo.
+- **Documents:** drop PDFs onto a job. Several versions stay side by side, the newest first, each with a preview, and you can
+  see which one was sent. Grades and other proofs are stored once and ticked for every job that got them.
+- **Uploading to a job portal:** choose the PDFs, and the app puts copies of them into one folder and opens it. Afterwards
+  "Mark as sent" ticks the documents and sets the status in one step.
+- **Trash:** drag a card, a company, an area or a PDF onto the trash can. You can restore it for 30 days.
+- **Suggestions from Claude (optional):** Claude reads a posting and fills in the form, you check it and save.
+- Light and dark mode.
+
+![A job in dark mode, with its facts, its status and previews of the cover letter and the resume](docs/job.png)
+
+## Getting started
+
+You need Python 3.11 or newer. The app is built for macOS. On Linux everything except opening Finder works, Windows is
+not tested.
+
+Download the project, open a terminal in its folder and prepare it once:
 
     python3 -m venv .venv
     source .venv/bin/activate
     pip install -r requirements.txt
 
-    python3 seed.py      # fill the database with sample jobs
-    python3 server.py    # then open http://127.0.0.1:8000
-    python3 check.py     # report missing files
+Try it with the invented jobs:
 
-`server.py` and `check.py` accept another data folder as an argument. Keep real applications in a
-folder outside this repo. PDFs you drop onto a job are copied into that folder. Documents for many jobs, such as
-grades, are stored once under "Shared documents" and ticked for every job that got them.
+    python3 seed.py
+    python3 server.py
 
-"Prepare upload" copies the PDFs you choose for a job portal into the folder `upload/` inside the data folder and opens it
-in Finder. Every upload replaces the PDFs of the one before. Outside macOS the folder is filled but not opened.
-Afterwards "Mark as sent" ticks the documents and sets the status, all at once.
+Then open http://127.0.0.1:8000 in your browser. `Ctrl+C` in the terminal stops the app. Next time, only
+`source .venv/bin/activate` and `python3 server.py` are needed.
 
-The whiteboard lives in `map/`. Every company is a frame with its jobs inside. The frames arrange themselves until
-you move them. Behind them you can draw colored areas with a title, such as "Send this week".
-The Archivo typeface is licensed under the SIL Open Font License (`map/fonts/LICENSE.txt`), the symbols are Bootstrap Icons under the MIT License.
+## Using it for your own applications
+
+Keep your data in a folder outside this project, so that it can never end up on GitHub by accident:
+
+    mkdir -p ~/my-applications
+    python3 server.py ~/my-applications
+
+The folder contains the database `applications.db`, one subfolder of PDFs per job, `shared-documents/` and `upload/`. Copy the
+whole folder to back everything up. Only edit the originals, because every upload replaces the PDFs in `upload/`.
+
+    python3 check.py ~/my-applications    # lists all jobs and reports missing files
 
 ## Suggestions from Claude (optional)
 
-The app works without any language model. If you use the Claude desktop app, it can read a posting for you and suggest the
-job. You check every suggestion on the board before it is saved. Quit Claude, run this once inside the `.venv`, then open
-Claude again:
+The app works completely without a language model. If you use the Claude desktop app on a Mac, it can turn a posting into a
+suggested job. Quit Claude, run this once inside the `.venv`, then open Claude again:
 
-    python3 connect_claude.py /path/to/your/data-folder
+    python3 connect_claude.py ~/my-applications
 
-It adds `mcp_server.py` to `claude_desktop_config.json` and keeps your other settings. This script is for macOS.
+This adds the app to Claude's settings and keeps everything else in them. Now paste a posting into a chat and write
+"Suggest this job for my Application Map". A light bulb appears on the board. Nothing is saved until you have checked it.
 
-What leaves your computer: the posting you paste, and for every job on your board the company, title, link and status.
-Your documents, notes and contacts are never sent. Claude can suggest jobs, but not change or delete anything.
+Claude can read a short list of your jobs and suggest new ones. It cannot change or delete anything. That matters because
+language models make mistakes, and because a posting could contain hidden instructions.
 
-## About
+## Privacy
+
+- The app runs only on your computer. Other devices cannot reach it, so there is no login.
+- It loads nothing from the internet, not even fonts.
+- If you connect Claude, these things leave your computer: the posting you paste, and the company, title, link and status of
+  every job on your board. The app does not hand over your documents, notes or contacts.
+
+## How it is built
+
+A small FastAPI server delivers the data, the browser draws the board with plain JavaScript, HTML and CSS. There is no build
+step and no framework in the browser.
+
+| File | Task |
+| --- | --- |
+| `server.py` | answers the requests of the browser |
+| `database.py` | all SQL |
+| `facts.py` | what a job consists of, one set of rules for the form, the server and language models |
+| `files.py`, `preview.py`, `mac.py` | store PDFs, draw their first page, open Finder |
+| `mcp_server.py`, `connect_claude.py` | the connection to Claude through MCP, the Model Context Protocol |
+| `schema.sql`, `migrations/` | the tables and every later change to them, applied at the start |
+| `map/` | the board |
+| `seed.py`, `check.py` | add sample jobs, find missing files |
+
+Some decisions and their reasons:
+
+- **Facts in SQLite, PDFs as normal files.** The documents stay reachable without the app.
+- **The status is the latest entry of the history, not a second field.** Two places could contradict each other.
+- **Proofs are linked, not copied.** Copies drift apart, and the link still shows what each company received.
+- **Which companies lie on an area is not stored.** Their places on the board already tell.
+- **Language models only suggest.** Every way in ends in the same form, and a person confirms it.
+
+## What is missing
+
+- Shared documents cannot be removed yet.
+- When you delete a job for good, its PDFs stay in the folder.
+- There are no automated tests in the project yet.
+
+Ideas for later: other language models, also local ones, a list and a column view next to the board, and a search across all
+documents.
+
+## Credits
 
 The code was written by Claude. The design decisions are mine.
+
+The Archivo typeface is licensed under the SIL Open Font License (`map/fonts/LICENSE.txt`), the symbols are Bootstrap Icons
+under the MIT License (`map/BOOTSTRAP-ICONS-LICENSE.txt`). PDFs are drawn with pypdfium2.
