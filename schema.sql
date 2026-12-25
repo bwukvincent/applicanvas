@@ -18,13 +18,15 @@ CREATE TABLE IF NOT EXISTS job (
     y           REAL
 );
 
--- History: one row per change. The current status is always the latest row.
+-- History: one row per change. The current status is always the latest row
+-- that has not been undone.
 CREATE TABLE IF NOT EXISTS status_change (
     id      INTEGER PRIMARY KEY,
     job_id  INTEGER NOT NULL REFERENCES job(id),
     status  TEXT NOT NULL
             CHECK (status IN ('idea', 'ready', 'sent', 'interview', 'offer', 'rejected', 'paused')),
-    since   TEXT NOT NULL               -- YYYY-MM-DD
+    since   TEXT NOT NULL,              -- YYYY-MM-DD
+    undone  INTEGER NOT NULL DEFAULT 0  -- 1 = hidden by undo, redo sets it back to 0
 );
 
 CREATE TABLE IF NOT EXISTS document (

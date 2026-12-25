@@ -29,10 +29,38 @@ def add_job(db, company_id, title, location, start_date, status, since):
 
 
 def add_status(db, job_id, status, since):
+    """Appends a status. As in any editor, a new change ends the chance to redo older ones."""
+    db.execute("DELETE FROM status_change WHERE job_id = ? AND undone = 1", (job_id,))
     db.execute(
         "INSERT INTO status_change (job_id, status, since) VALUES (?, ?, ?)",
         (job_id, status, since),
     )
+
+
+def undo_status(db, job_id):
+    """Hides the latest status. Returns False if there is only the first one, which has to stay."""
+    history = history_of(db, job_id)
+    if len(history) < 2:
+        return False
+    db.execute("UPDATE status_change SET undone = 1 WHERE id = ?", (history[0]["id"],))
+    return True
+
+
+def redo_status(db, job_id):
+    """Brings back the status that was undone last. Returns False if there is none."""
+    change = next_redo(db, job_id)
+    if change is None:
+        return False
+    db.execute("UPDATE status_change SET undone = 0 WHERE id = ?", (change["id"],))
+    return True
+
+
+def next_redo(db, job_id):
+    """Undo goes from new to old, so the oldest hidden status is the one that was undone last."""
+    return db.execute(
+        "SELECT id, status FROM status_change WHERE job_id = ? AND undone = 1 ORDER BY since, id LIMIT 1",
+        (job_id,),
+    ).fetchone()
 
 
 def add_document(db, job_id, kind, path):
@@ -52,7 +80,7 @@ def all_jobs(db):
         JOIN company ON company.id = job.company_id
         JOIN status_change AS latest ON latest.id = (
             SELECT id FROM status_change
-            WHERE job_id = job.id
+            WHERE job_id = job.id AND undone = 0
             ORDER BY since DESC, id DESC    -- latest first, on the same day the later entry wins
             LIMIT 1
         )
@@ -62,9 +90,13 @@ def all_jobs(db):
 
 
 def history_of(db, job_id):
-    """All status changes of a job, latest first."""
+    """All status changes of a job that have not been undone, latest first."""
     return db.execute(
-        "SELECT status, since FROM status_change WHERE job_id = ? ORDER BY since DESC, id DESC",
+        """
+        SELECT id, status, since FROM status_change
+        WHERE job_id = ? AND undone = 0
+        ORDER BY since DESC, id DESC
+        """,
         (job_id,),
     ).fetchall()
 

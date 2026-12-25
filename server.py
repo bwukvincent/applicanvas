@@ -26,6 +26,9 @@ from database import (
     history_of,
     move_company,
     move_job,
+    next_redo,
+    redo_status,
+    undo_status,
 )
 
 FOLDER = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).parent / "sample_data"
@@ -58,6 +61,7 @@ def list_jobs():
         return [
             {
                 **dict(job),
+                "redo": next_redo(db, job["id"]),    # null if there is nothing to redo
                 "documents": [dict(d) for d in documents_of(db, job["id"])],
                 "history": [dict(change) for change in history_of(db, job["id"])],
             }
@@ -96,7 +100,7 @@ def update_job_position(job_id: int, position: Position):
 
 @app.post("/api/jobs/{job_id}/status-changes", status_code=201)
 def change_status(job_id: int, change: StatusChange):
-    """Appends an entry to the history. Old entries stay as they are."""
+    """Appends an entry to the history."""
     with closing(connect(FOLDER)) as db:
         try:
             with db:
@@ -105,6 +109,20 @@ def change_status(job_id: int, change: StatusChange):
             # The rules from schema.sql: only allowed statuses, only existing jobs
             raise HTTPException(422, "This status or this job does not exist.")
     return change
+
+
+@app.post("/api/jobs/{job_id}/status-changes/undo", status_code=204)
+def undo_status_change(job_id: int):
+    with closing(connect(FOLDER)) as db, db:
+        if not undo_status(db, job_id):
+            raise HTTPException(409, "There is no status change to undo.")
+
+
+@app.post("/api/jobs/{job_id}/status-changes/redo", status_code=204)
+def redo_status_change(job_id: int):
+    with closing(connect(FOLDER)) as db, db:
+        if not redo_status(db, job_id):
+            raise HTTPException(409, "There is no status change to redo.")
 
 
 @app.delete("/api/positions", status_code=204)

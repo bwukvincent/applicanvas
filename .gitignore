@@ -1,0 +1,6 @@
+# Real applications live outside this repo. data/ is ignored as a safety net.
+data/
+*.db
+.venv/
+__pycache__/
+.DS_Store

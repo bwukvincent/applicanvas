@@ -204,22 +204,38 @@ function statusSelect(job) {
   const field = element("label", "field", "Status");
   const select = document.createElement("select");
   for (const [value, text] of Object.entries(STATUS)) select.add(new Option(text, value, false, value === job.status));
-  select.addEventListener("change", async () => {
-    select.disabled = true;    // no second change while the first one is running
-    try {
-      await request(`/api/jobs/${job.id}/status-changes`, "POST", { status: select.value });
-      await load();
-      message.textContent = "";
-      showDetails(jobs.find(j => j.id === job.id));
-      details.querySelector("select").focus();
-    } catch {
-      select.value = job.status;
-      select.disabled = false;
-      message.textContent = "The status was not saved. Is the server still running?";
-    }
-  });
+  select.addEventListener("change", () => updateStatus(job, "status-changes", "POST", { status: select.value }));
   field.append(select);
   return field;
+}
+
+function undoRedoButtons(job) {
+  const row = element("div", "undo-redo", "");
+  const add = (action, status) => {
+    const button = element("button", "", `${action} “${STATUS[status]}”`);
+    button.addEventListener("click", () => updateStatus(job, `status-changes/${action.toLowerCase()}`, "POST"));
+    row.append(button);
+  };
+  if (job.history.length > 1) add("Undo", job.status);    // the first status has to stay
+  if (job.redo) add("Redo", job.redo.status);
+  return row;
+}
+
+/** Changes, undoes or redoes the status, then shows what the server has actually saved. */
+async function updateStatus(job, address, method, data) {
+  const controls = details.querySelectorAll("select, .undo-redo button");
+  controls.forEach(c => { c.disabled = true; });    // no second change while the first one is running
+  try {
+    await request(`/api/jobs/${job.id}/${address}`, method, data);
+    await load();
+    message.textContent = "";
+    showDetails(jobs.find(j => j.id === job.id));
+    details.querySelector("select").focus();
+  } catch {
+    details.querySelector("select").value = job.status;
+    controls.forEach(c => { c.disabled = false; });
+    message.textContent = "The status was not saved. Is the server still running?";
+  }
 }
 
 function closeDetails() {
@@ -242,6 +258,7 @@ function showDetails(entry) {
       element("p", "", `${entry.company}, ${entry.location ?? "location open"}`),
       element("p", "", `Start: ${entry.start_date ? formatDate(entry.start_date) : "open"}`),
       statusSelect(entry),
+      undoRedoButtons(entry),
     );
     for (const doc of entry.documents) {
       const link = element("a", "", `Open ${KIND[doc.kind]}`);
