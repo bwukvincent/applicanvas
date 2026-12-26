@@ -126,7 +126,7 @@ documents.
 Copyright (c) 2026 Vincent Laux. All rights reserved. The code is public so that you can read it. Please ask me before you
 use, change or share it. The typeface and the symbols below keep their own licenses.
 
-The code was written by Claude. The design decisions are mine.
+The code was written assisted by AI (Claude). The design decisions are mine.
 
 The Archivo typeface is licensed under the SIL Open Font License (`src/applicanvas/static/fonts/LICENSE.txt`), the symbols are Bootstrap Icons
 under the MIT License (`src/applicanvas/static/BOOTSTRAP-ICONS-LICENSE.txt`). PDFs are drawn with pypdfium2.
