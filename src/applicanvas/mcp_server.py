@@ -1,20 +1,20 @@
 """Lets Claude, or any other app that speaks MCP, read your jobs and suggest new ones.
 
-The app starts this file by itself: python mcp_server.py [data folder]    default: sample_data
+The app starts this file by itself: python -m applicanvas.mcp_server [data folder]    default: sample_data
 It can only read and suggest. Nothing reaches the board until you save it there.
 """
 import sys
 from contextlib import closing
 from datetime import date
-from pathlib import Path
 
 from mcp.server import MCPServer
 from mcp.types import ToolAnnotations
 
-from database import add_suggestion, all_jobs, connect, prepare
-from facts import Suggestion
+from applicanvas.database import add_suggestion, all_jobs, connect, prepare
+from applicanvas.facts import Suggestion
+from applicanvas.folder import data_folder
 
-FOLDER = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).parent / "sample_data"
+FOLDER = data_folder()
 
 mcp = MCPServer("application-map", instructions=(
     "This is Applicanvas, the app where the user collects job applications. When they give you a posting, "

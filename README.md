@@ -37,12 +37,12 @@ terminal instead.
 In the terminal, in the project folder, prepare it once:
 
     python3 -m venv .venv
-    .venv/bin/python -m pip install -r requirements.txt
-    .venv/bin/python seed.py      # adds the invented jobs
+    .venv/bin/python -m pip install --editable .    # editable: changes to the code count right away
+    .venv/bin/python -m applicanvas.seed            # adds the invented jobs
 
 Then start it and open http://127.0.0.1:8000 in your browser:
 
-    .venv/bin/python server.py    # Ctrl+C stops it
+    .venv/bin/python -m applicanvas    # Ctrl+C stops it
 
 ## Using it for your own applications
 
@@ -53,19 +53,19 @@ Keep your data in a folder outside this project, so that it can never end up on 
 
 `start.command` reads this file, and Git ignores it. In the terminal, name the folder yourself:
 
-    .venv/bin/python server.py ~/my-applications
+    .venv/bin/python -m applicanvas ~/my-applications
 
 The folder contains the database `applications.db`, one subfolder of PDFs per job, `shared-documents/` and `upload/`. Copy the
 whole folder to back everything up. Only edit the originals, because every upload replaces the PDFs in `upload/`.
 
-    .venv/bin/python check.py ~/my-applications    # lists all jobs and reports missing files
+    .venv/bin/python -m applicanvas.check ~/my-applications    # lists all jobs and reports missing files
 
 ## Suggestions from Claude (optional)
 
 The app works completely without a language model. If you use the Claude desktop app on a Mac, it can turn a posting into a
 suggested job. Quit Claude, run this once, then open Claude again:
 
-    .venv/bin/python connect_claude.py ~/my-applications
+    .venv/bin/python -m applicanvas.connect_claude ~/my-applications
 
 This adds the app to Claude's settings and keeps everything else in them. Now paste a posting into a chat and write
 "Suggest this job in Applicanvas". A light bulb appears on the board. Nothing is saved until you have checked it.
@@ -85,17 +85,24 @@ language models make mistakes, and because a posting could contain hidden instru
 A small FastAPI server delivers the data, the browser draws the board with plain JavaScript, HTML and CSS. There is no build
 step and no framework in the browser.
 
-| File | Task |
+The program is the Python package `src/applicanvas/`. Around it are only the files that describe the project.
+
+| In `src/applicanvas/` | Task |
 | --- | --- |
-| `start.command` | starts everything with a double-click |
 | `server.py` | answers the requests of the browser |
 | `database.py` | all SQL |
+| `schema.sql`, `migrations/` | the tables and every later change to them, applied at the start |
 | `facts.py` | what a job consists of, one set of rules for the form, the server and language models |
 | `files.py`, `preview.py`, `mac.py` | store PDFs, draw their first page, open Finder |
+| `static/` | the board: everything the browser loads |
 | `mcp_server.py`, `connect_claude.py` | the connection to Claude through MCP, the Model Context Protocol |
-| `schema.sql`, `migrations/` | the tables and every later change to them, applied at the start |
-| `map/` | the board |
-| `seed.py`, `check.py` | add sample jobs, find missing files |
+| `seed.py`, `check.py`, `folder.py` | add sample jobs, find missing files, know where the data lies |
+
+| Next to it | Task |
+| --- | --- |
+| `pyproject.toml` | name, version and the packages it needs |
+| `start.command` | installs and starts everything with a double-click |
+| `sample_data/`, `docs/` | invented jobs, pictures for this page |
 
 Some decisions and their reasons:
 
@@ -121,5 +128,5 @@ use, change or share it. The typeface and the symbols below keep their own licen
 
 The code was written by Claude. The design decisions are mine.
 
-The Archivo typeface is licensed under the SIL Open Font License (`map/fonts/LICENSE.txt`), the symbols are Bootstrap Icons
-under the MIT License (`map/BOOTSTRAP-ICONS-LICENSE.txt`). PDFs are drawn with pypdfium2.
+The Archivo typeface is licensed under the SIL Open Font License (`src/applicanvas/static/fonts/LICENSE.txt`), the symbols are Bootstrap Icons
+under the MIT License (`src/applicanvas/static/BOOTSTRAP-ICONS-LICENSE.txt`). PDFs are drawn with pypdfium2.

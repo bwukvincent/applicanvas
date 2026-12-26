@@ -1,9 +1,9 @@
-"""Fills the database with invented jobs. Running it once is enough."""
-from pathlib import Path
+"""Fills the database with invented jobs. Running it once is enough.
 
-from database import add_company, add_document, add_job, add_status, all_jobs, connect, prepare
-
-FOLDER = Path(__file__).parent / "sample_data"
+Usage: python -m applicanvas.seed
+"""
+from applicanvas.database import add_company, add_document, add_job, add_status, all_jobs, connect, prepare
+from applicanvas.folder import SAMPLE_DATA
 
 COMPANIES = [
     ("Northlight Robotics", "No more than two applications at a time."),
@@ -46,7 +46,7 @@ DETAILS = {
     "Automation Internship": {"priority": 2, "note": "Ask about remote days."},
 }
 
-db = connect(FOLDER)
+db = connect(SAMPLE_DATA)
 prepare(db)
 if all_jobs(db):
     print("The sample data is already there.")

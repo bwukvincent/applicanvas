@@ -1,0 +1,18 @@
+[project]
+name = "applicanvas"
+version = "0.1.0"
+description = "All your job applications on one large whiteboard. Runs only on your own computer."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.168",
+    "uvicorn>=0.58",
+    "pypdfium2>=5.16",
+    "pillow>=13.0",
+    "mcp>=2.4",
+]
+classifiers = ["Private :: Do Not Upload"]    # PyPI, the public package index, rejects it. See the copyright in the README
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"

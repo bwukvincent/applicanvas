@@ -1,6 +1,6 @@
 """Answers the requests of the browser.
 
-Usage: python3 server.py [data folder]    default: sample_data
+Usage: python -m applicanvas [data folder]    default: sample_data
 """
 import json
 import sqlite3
@@ -18,7 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from pypdfium2 import PdfiumError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from database import (
+from applicanvas.database import (
     add_area,
     add_document,
     add_job,
@@ -66,12 +66,13 @@ from database import (
     update_area,
     update_job,
 )
-from facts import JobFacts
-from files import fill_upload_folder, new_job_folder, save_pdf
-from mac import open_in_finder
-from preview import first_page
+from applicanvas.facts import JobFacts
+from applicanvas.files import fill_upload_folder, new_job_folder, save_pdf
+from applicanvas.folder import data_folder
+from applicanvas.mac import open_in_finder
+from applicanvas.preview import first_page
 
-FOLDER = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).parent / "sample_data"
+FOLDER = data_folder()
 MAX_PDF_BYTES = 25 * 1024 * 1024
 TRASH_DAYS = 30    # after this many days a deleted job or document is gone for good
 
@@ -491,11 +492,11 @@ def reset_positions():
         forget_positions(db)
 
 
-# The map itself. Comes last so that the addresses above take priority.
-app.mount("/", StaticFiles(directory=Path(__file__).parent / "map", html=True))
+# The board itself. Comes last so that the addresses above take priority.
+app.mount("/", StaticFiles(directory=Path(__file__).parent / "static", html=True))
 
 
-if __name__ == "__main__":
+def main():
     if not FOLDER.is_dir():
         sys.exit(f"This folder does not exist: {FOLDER}")
     with closing(connect(FOLDER)) as db:

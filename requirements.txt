@@ -1,5 +1,0 @@
-fastapi>=0.168
-uvicorn>=0.58
-pypdfium2>=5.16
-pillow>=13.0
-mcp>=2.4

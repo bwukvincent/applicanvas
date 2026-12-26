@@ -23,9 +23,9 @@ if [ ! -x "$PYTHON" ]; then
     python3 -c "import sys; sys.exit(sys.version_info < (3, 11))" || stop "Please install Python 3.11 or newer from python.org."
     python3 -m venv .venv || stop "The folder .venv could not be created."
 fi
-if [ ! -e .venv/installed ] || [ requirements.txt -nt .venv/installed ]; then
+if [ ! -e .venv/installed ] || [ pyproject.toml -nt .venv/installed ]; then
     echo "Installing packages, only needed once and after updates ..."
-    "$PYTHON" -m pip install --quiet --disable-pip-version-check -r requirements.txt \
+    "$PYTHON" -m pip install --quiet --disable-pip-version-check --editable . \
         || stop "The packages could not be installed. Are you online?"
     touch .venv/installed
 fi
@@ -35,7 +35,7 @@ if [ -s data-folder.txt ]; then
     read -r FOLDER < data-folder.txt || true    # false if the line has no end, the path is read anyway
     FOLDER="${FOLDER/#\~/$HOME}"
 else
-    "$PYTHON" seed.py
+    "$PYTHON" -m applicanvas.seed
 fi
 [ -d "$FOLDER" ] || stop "This folder from data-folder.txt does not exist: $FOLDER"
 
@@ -46,4 +46,4 @@ fi
         sleep 0.2
     done
 ) &
-"$PYTHON" server.py "$FOLDER" || stop "The app has stopped because of the error above."
+"$PYTHON" -m applicanvas "$FOLDER" || stop "The app has stopped because of the error above."
