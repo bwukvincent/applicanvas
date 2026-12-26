@@ -75,7 +75,7 @@ FOLDER = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).parent / "sa
 MAX_PDF_BYTES = 25 * 1024 * 1024
 TRASH_DAYS = 30    # after this many days a deleted job or document is gone for good
 
-app = FastAPI(title="Application Map")
+app = FastAPI(title="Applicanvas")
 # Only accept requests addressed to this computer, not through foreign web addresses that point here
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
 

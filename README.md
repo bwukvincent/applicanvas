@@ -1,4 +1,4 @@
-# Application Map
+# Applicanvas
 
 A local app that shows all your job applications on one large whiteboard: companies, jobs, their status and the documents
 that belong to them.
@@ -68,7 +68,7 @@ suggested job. Quit Claude, run this once, then open Claude again:
     .venv/bin/python connect_claude.py ~/my-applications
 
 This adds the app to Claude's settings and keeps everything else in them. Now paste a posting into a chat and write
-"Suggest this job for my Application Map". A light bulb appears on the board. Nothing is saved until you have checked it.
+"Suggest this job in Applicanvas". A light bulb appears on the board. Nothing is saved until you have checked it.
 
 Claude can read a short list of your jobs and suggest new ones. It cannot change or delete anything. That matters because
 language models make mistakes, and because a posting could contain hidden instructions.
