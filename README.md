@@ -115,6 +115,7 @@ The program is the Python package `src/applicanvas/`. Around it are only the fil
 | `frontend/` | the code of the board in TypeScript, one file per task. `main.ts` starts it, `types.ts` describes the data |
 | `pyproject.toml` | name, version and the packages it needs |
 | `start.command` | installs and starts everything with a double-click |
+| `.github/workflows/` | runs the tests and the type check on GitHub after every push |
 | `tests/` | checks for the program: `PYTHONPATH=src .venv/bin/python -m unittest discover tests` |
 | `sample_data/`, `docs/` | invented jobs, pictures for this page |
 
