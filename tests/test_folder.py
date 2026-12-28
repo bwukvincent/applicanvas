@@ -11,7 +11,7 @@ from unittest.mock import patch
 from applicanvas import originals
 from applicanvas.database import add_company, add_document, add_job, add_shared_document, all_shared_documents, connect, documents_of, include_shared_document, prepare, trash_document
 from applicanvas.files import clean, fill_upload_folder, new_job_folder, rename_pdf
-from applicanvas.originals import find_copied, put_into_trash
+from applicanvas.originals import find_copied, pdfs_in, put_into_trash
 from applicanvas.refresh import FolderEmpty, refresh, remember_contents
 
 TODAY = "2026-12-28"
@@ -175,6 +175,13 @@ class OriginalsTest(FolderTest):
             self.write(self.same, b"same")
             self.assertEqual(put_into_trash([self.same], self.saved), 1)
             trash.assert_called_once_with(self.same)
+
+    def test_a_chosen_folder_gives_its_pdfs_but_no_copies_of_the_app(self):
+        folder = self.root / "applications"
+        for path in ("CV.pdf", "Heron/Letter.PDF", "Heron/notes.txt", ".hidden/Old.pdf", "app/applications.db", "app/CV.pdf"):
+            self.write(folder / path, b"x")
+        found = [str(path.relative_to(folder)) for path in pdfs_in(folder, self.data)]
+        self.assertEqual(found, ["CV.pdf", "Heron/Letter.PDF"])
 
 
 if __name__ == "__main__":

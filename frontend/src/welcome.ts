@@ -9,6 +9,7 @@ import type { Status } from "./types.js";
 import { filesIn, type FoundPdf, pdfsIn, type PickedFile, showCheckStep, type Sorted } from "./welcome-check.js";
 
 const welcome = byId("welcome");
+const inOwnWindow = new URLSearchParams(location.search).has("window");    // window.py opens the board with it, a browser does not
 
 /** Shows one step: the text on the left, what belongs to it on the right. */
 export function showStep(title: string, left: Node[], right: Node[]) {
@@ -107,6 +108,15 @@ export function showFolderStep(problem = "") {
     if (files.length) use(async () => files, files[0].path.split("/")[0]);
     else status.textContent = "This folder is empty. Please choose another one.";
   });
+  if (inOwnWindow) input.addEventListener("click", async e => {    // the file window there only takes single files
+    e.preventDefault();
+    const { folder, files } = await request<{ folder: string | null; files: string[] }>("/api/chosen-folder", "POST", {});
+    if (folder !== null) use(() => Promise.all(files.map(async (path, i) => {
+      const answer = await fetch(`/api/chosen-folder/${i}`);
+      if (!answer.ok) throw new Error(path);
+      return { file: new File([await answer.blob()], path.split("/").pop()!), path: `${folder}/${path}` };
+    })), folder);
+  });
   const single = Object.assign(document.createElement("input"), { type: "file", multiple: true, accept: ".pdf" });
   const pick = element("label", "quiet pick", "Choose single PDFs instead");
   pick.append(single);
@@ -129,7 +139,7 @@ export function showFolderStep(problem = "") {
   showStep("Where are your applications?", [
     element("p", "", "Choose the folder with your cover letters and resumes. It does not have to be tidy: I read which company and job a cover letter is for, and sort the rest by the file names."),
     promise,
-    element("p", "small", "Your browser may ask whether you want to upload the files. They only go to this app on your own computer."),
+    ...inOwnWindow ? [] : [element("p", "small", "Your browser may ask whether you want to upload the files. They only go to this app on your own computer.")],
     actionButton("quiet", "Start with an empty board", closeWelcome),
   ], [area, pick]);
 }

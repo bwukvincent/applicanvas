@@ -14,17 +14,8 @@ def contents_of(paths):
     return {content_of(path) for path in paths if path.is_file()}
 
 
-def find_copied(folder, data_folder, saved):
-    """Returns the PDFs in the folder with an identical copy among the saved ones, and the PDFs without one.
-
-    Folders with data of Applicanvas are left out, this one and any other: there the PDFs are the copies.
-    """
-    data_folder = data_folder.resolve()
-    folder = folder.resolve()
-    if any((parent / "applications.db").exists() for parent in [folder, *folder.parents]):
-        return [], []
-    copies = contents_of(saved)
-    copied, others = [], []
+def pdfs_in(folder, data_folder):
+    """All PDFs in the folder and its subfolders. Folders with data of Applicanvas are left out, there the PDFs are the copies."""
     for place, subfolders, names in os.walk(folder):    # does not follow links to other folders
         place = Path(place)
         subfolders[:] = sorted(
@@ -34,7 +25,19 @@ def find_copied(folder, data_folder, saved):
         for name in sorted(names):
             path = place / name
             if name.lower().endswith(".pdf") and not name.startswith(".") and path.is_file() and not path.is_symlink():
-                (copied if content_of(path) in copies else others).append(path)
+                yield path
+
+
+def find_copied(folder, data_folder, saved):
+    """Returns the PDFs in the folder with an identical copy among the saved ones, and the PDFs without one."""
+    data_folder = data_folder.resolve()
+    folder = folder.resolve()
+    if any((parent / "applications.db").exists() for parent in [folder, *folder.parents]):
+        return [], []
+    copies = contents_of(saved)
+    copied, others = [], []
+    for path in pdfs_in(folder, data_folder):
+        (copied if content_of(path) in copies else others).append(path)
     return copied, others
 
 

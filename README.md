@@ -40,8 +40,8 @@ You need Python 3.11 or newer. The app is built for macOS. On Linux everything e
 not tested.
 
 Download the project. On a Mac, double-click `start.command`. The first start installs what is needed, then the board opens in
-your browser with the invented jobs. Closing the terminal window stops the app. If macOS refuses to open the file, use the
-terminal instead.
+its own window with the invented jobs. Closing the window stops the app. `start-in-browser.command` opens the board in your
+browser instead, there closing the terminal window stops it. If macOS refuses to open the files, use the terminal instead.
 
 In the terminal, in the project folder, prepare it once:
 
@@ -49,7 +49,12 @@ In the terminal, in the project folder, prepare it once:
     .venv/bin/python -m pip install --editable .    # editable: changes to the code count right away
     .venv/bin/python -m applicanvas.seed            # adds the invented jobs
 
-Then start it and open http://127.0.0.1:8000 in your browser:
+Then start it in its own window:
+
+    .venv/bin/python -m applicanvas.window
+
+Or only start the server and open http://127.0.0.1:8000 in your browser. On Linux this is the simpler way, because the window
+needs additional system packages there:
 
     .venv/bin/python -m applicanvas    # Ctrl+C stops it
 
@@ -60,9 +65,9 @@ Keep your data in a folder outside this project, so that it can never end up on 
     mkdir -p ~/my-applications
     echo "~/my-applications" > data-folder.txt
 
-`start.command` reads this file, and Git ignores it. In the terminal, name the folder yourself:
+Both start files read it, and Git ignores it. In the terminal, name the folder yourself:
 
-    .venv/bin/python -m applicanvas ~/my-applications
+    .venv/bin/python -m applicanvas.window ~/my-applications
 
 The folder contains the database `applications.db`, the PDFs in `applications/Company/Job/`, `shared-documents/`
 and `upload/`. The board shows its name at the top. Copy the whole folder to back everything up. Only edit the originals, because every upload replaces the PDFs in `upload/`.
@@ -99,6 +104,7 @@ The program is the Python package `src/applicanvas/`. Around it are only the fil
 | In `src/applicanvas/` | Task |
 | --- | --- |
 | `server.py` | answers the requests of the browser |
+| `window.py` | shows the board in a window of its own, with pywebview |
 | `database.py` | all SQL |
 | `schema.sql`, `migrations/` | the tables and every later change to them, applied at the start |
 | `facts.py` | what a job consists of, one set of rules for the form, the server and language models |
@@ -114,7 +120,7 @@ The program is the Python package `src/applicanvas/`. Around it are only the fil
 | --- | --- |
 | `frontend/` | the code of the board in TypeScript, one file per task. `main.ts` starts it, `types.ts` describes the data |
 | `pyproject.toml` | name, version and the packages it needs |
-| `start.command` | installs and starts everything with a double-click |
+| `start.command`, `start-in-browser.command` | install and start everything with a double-click |
 | `tests/` | checks for the program: `PYTHONPATH=src .venv/bin/python -m unittest discover tests` |
 | `sample_data/`, `docs/` | invented jobs, pictures for this page |
 

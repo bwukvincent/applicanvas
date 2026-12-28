@@ -78,13 +78,14 @@ from applicanvas.facts import JobFacts
 from applicanvas.files import fill_upload_folder, new_job_folder, rename_pdf, save_pdf
 from applicanvas.folder import data_folder
 from applicanvas.mac import can_choose_folder, choose_folder, open_in_finder
-from applicanvas.originals import find_copied, put_into_trash
+from applicanvas.originals import find_copied, pdfs_in, put_into_trash
 from applicanvas.preview import beginning, first_page
 from applicanvas.recognize import kind_of, read_letter, split_folder_name
 from applicanvas.refresh import FolderEmpty, refresh, remember_contents
 from applicanvas.sorting import sort_files
 
 FOLDER = data_folder()
+HOST, PORT = "127.0.0.1", 8000    # this address only answers this computer
 MAX_PDF_BYTES = 25 * 1024 * 1024
 TRASH_DAYS = 30    # after this many days a deleted job or document is gone for good
 
@@ -419,6 +420,26 @@ def refresh_from_folder(_: FolderRequest):
             raise HTTPException(409, "All files are gone. Is the folder still in its place?")
 
 
+chosen = []    # the PDFs of the folder you chose last. The browser asks for them by number, it never names a path
+
+
+@app.post("/api/chosen-folder")
+def choose_folder_to_add(_: FolderRequest):
+    """Lets you choose a folder of applications. The app's own window needs it, its file window only takes single files."""
+    folder = choose_folder("Choose the folder with your applications")
+    if folder is None:
+        return {"folder": None, "files": []}
+    chosen[:] = pdfs_in(folder, FOLDER.resolve())
+    return {"folder": folder.name, "files": [str(path.relative_to(folder)) for path in chosen]}
+
+
+@app.get("/api/chosen-folder/{number}")
+def chosen_file(number: int):
+    if not 0 <= number < len(chosen) or not chosen[number].is_file():
+        raise HTTPException(404, "This file is gone.")
+    return FileResponse(chosen[number], media_type="application/pdf")
+
+
 @app.get("/api/originals")
 def originals_possible():
     return {"possible": can_choose_folder()}
@@ -691,7 +712,8 @@ class FreshFiles(StaticFiles):
 app.mount("/", FreshFiles(directory=Path(__file__).parent / "static", html=True))
 
 
-def main():
+def open_data_folder():
+    """Brings the database up to date and empties the old trash, before the first request."""
     if not FOLDER.is_dir():
         sys.exit(f"This folder does not exist: {FOLDER}")
     with closing(connect(FOLDER)) as db:
@@ -703,4 +725,8 @@ def main():
             remember_contents(db, FOLDER)    # files from before the fingerprints
     for old_path in old_paths:
         delete_file(old_path)
-    uvicorn.run(app, host="127.0.0.1", port=8000)    # 127.0.0.1: only this computer
+
+
+def main():
+    open_data_folder()
+    uvicorn.run(app, host=HOST, port=PORT)

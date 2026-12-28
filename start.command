@@ -1,5 +1,6 @@
 #!/bin/bash
-# Double-click this file on a Mac to start the app. Closing the window stops it.
+# Double-click this file on a Mac to start the app in its own window. Closing the window stops it.
+# start-in-browser.command calls this file too, with --browser.
 # Your data folder: write its path into data-folder.txt next to this file. Without it, the sample jobs are shown.
 
 cd "$(dirname "$0")" || exit 1
@@ -38,6 +39,11 @@ else
     "$PYTHON" -m applicanvas.seed
 fi
 [ -d "$FOLDER" ] || stop "This folder from data-folder.txt does not exist: $FOLDER"
+
+if [ "$1" != --browser ]; then
+    "$PYTHON" -m applicanvas.window "$FOLDER" || stop "The app has stopped because of the error above."
+    exit
+fi
 
 # Open the browser as soon as the server answers
 (
