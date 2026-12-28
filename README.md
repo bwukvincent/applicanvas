@@ -91,8 +91,8 @@ language models make mistakes, and because a posting could contain hidden instru
 
 ## How it is built
 
-A small FastAPI server delivers the data, the browser draws the board with plain JavaScript, HTML and CSS. There is no build
-step and no framework in the browser.
+A small FastAPI server delivers the data, the browser draws the board with TypeScript, HTML and CSS, without a framework.
+The compiled JavaScript is part of the project, so using the app takes only Python.
 
 The program is the Python package `src/applicanvas/`. Around it are only the files that describe the project.
 
@@ -106,16 +106,25 @@ The program is the Python package `src/applicanvas/`. Around it are only the fil
 | `sorting.py` | suggests which PDF belongs to which job |
 | `files.py`, `preview.py`, `mac.py` | store PDFs, draw their first page, open Finder |
 | `refresh.py`, `originals.py` | compare the board with the folder, put copied originals into the trash |
-| `static/` | the board: everything the browser loads. `static/js/` has one file per task, `main.js` starts it |
+| `static/` | the board: everything the browser loads. `static/js/` is compiled from `frontend/`, do not edit it by hand |
 | `mcp_server.py`, `connect_claude.py` | the connection to Claude through MCP, the Model Context Protocol |
 | `seed.py`, `check.py`, `folder.py` | add sample jobs, find missing files, know where the data lies |
 
 | Next to it | Task |
 | --- | --- |
+| `frontend/` | the code of the board in TypeScript, one file per task. `main.ts` starts it, `types.ts` describes the data |
 | `pyproject.toml` | name, version and the packages it needs |
 | `start.command` | installs and starts everything with a double-click |
 | `tests/` | checks for the program: `PYTHONPATH=src .venv/bin/python -m unittest discover tests` |
 | `sample_data/`, `docs/` | invented jobs, pictures for this page |
+
+To change the board you need Node.js 22 or newer. Prepare it once in the folder `frontend/`:
+
+    npm install
+
+Then let this run while you work. It checks the types and compiles every time you save, reload the page to see the change:
+
+    npm run watch    # npm run build does it once
 
 Some decisions and their reasons:
 
