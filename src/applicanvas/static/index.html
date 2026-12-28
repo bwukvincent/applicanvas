@@ -12,7 +12,7 @@
   <header>
     <h1>Applicanvas</h1>
     <button id="add-job" class="icon-button" data-tip="Add job" aria-label="Add job"><svg><use href="icons.svg#file-earmark-plus"/></svg></button>
-    <button id="add-area" class="icon-button" data-tip="Add area: a colored field to group companies" aria-label="Add area"><svg><use href="icons.svg#plus-square-dotted"/></svg></button>
+    <button id="add-area" class="icon-button" data-tip="Add area: a colored field to group cards" aria-label="Add area"><svg><use href="icons.svg#plus-square-dotted"/></svg></button>
     <button id="open-shared" class="icon-button" data-tip="Shared documents" aria-label="Shared documents"><svg><use href="icons.svg#folder2-open"/></svg></button>
     <button id="refresh" class="icon-button" data-tip="Refresh: takes over what you changed in the folder" aria-label="Refresh"><svg><use href="icons.svg#arrow-clockwise"/></svg></button>
     <button id="open-suggestions" class="icon-button" data-tip="Suggested jobs: check them, then save or dismiss" aria-label="Suggested jobs" hidden><svg><use href="icons.svg#lightbulb"/></svg><span class="count"></span></button>
@@ -23,13 +23,14 @@
   <!-- After the details, so that style.css can move both aside while the details are open -->
   <nav id="view-tools" class="tools" aria-label="View">
     <button id="show-all" class="icon-button" data-tip="Show all" aria-label="Show all"><svg><use href="icons.svg#fullscreen"/></svg></button>
-    <button id="rearrange" class="icon-button" data-tip="Tidy up: puts all companies back into columns, your areas stay" aria-label="Tidy up"><svg><use href="icons.svg#columns-gap"/></svg></button>
+    <button id="rearrange" class="icon-button" data-tip="Tidy up: puts all cards back into columns, your areas stay" aria-label="Tidy up"><svg><use href="icons.svg#columns-gap"/></svg></button>
     <button id="theme" class="icon-button" data-tip="Dark mode" aria-label="Dark mode"><svg><use href="icons.svg#moon-stars"/></svg></button>
   </nav>
   <div id="trash-corner" class="tools">
     <button id="open-trash" class="icon-button" data-tip="Trash: drag things here or click to open" aria-label="Trash"><svg><use href="icons.svg#trash3"/></svg><span class="count"></span></button>
   </div>
   <div id="tip" role="tooltip" hidden></div>
+  <div id="menu" role="menu" hidden></div>
   <main id="welcome" hidden></main>
   <!-- First, because map.js decides at once whether to show the welcome -->
   <script src="welcome.js"></script>

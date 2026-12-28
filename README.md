@@ -3,21 +3,22 @@
 A local app that shows all your job applications on one large whiteboard: companies, jobs, their status and the documents
 that belong to them.
 
-![The board: one frame per company, its jobs as cards in the color of their status, and a blue area called "Send this week"](docs/board.png)
+![The board: one card per company, its jobs in the color of their status, and a blue area called "Send this week"](docs/board.png)
 
 I built it because my cover letters were scattered over chats, folders and downloads, and I kept losing track of which
 version was the newest and which one I had sent. All companies and people in the pictures and in `sample_data/` are invented.
 
 ## What it does
 
-- **Whiteboard:** every company is a frame, its jobs are cards inside. Rename a company on the board, give two the same name
-  to put them together, or drag a card onto another company. Drag frames wherever you like, zoom and pan. Frames
-  you have never moved arrange themselves.
+- **Whiteboard:** every company has a card with its jobs. Drag cards wherever you like, zoom and pan. Cards you have never
+  moved arrange themselves. Give two companies the same name to put them together.
+- **Several cards per company:** right-click a card to duplicate it, give the new one a label such as "Rejected" or "Hamburg"
+  and drag jobs over. A right-click on the board adds a card for any company.
 - **Easy start:** choose the folder with your applications, tidy or not. The app reads which company and job a cover letter
   is for, sorts the resumes by their file names, marks what it only guessed and asks about the rest. The copies end up in one
   folder per company and job. On a Mac you can then put the originals into the Trash, but only those with an identical copy.
-- **Refresh:** after you deleted or added PDFs in the folder yourself, one click brings the board up to date.
-- **Areas:** draw colored fields such as "Send this week". Companies on an area move along with it.
+- **Refresh:** after you deleted or added PDFs in the folder yourself, one click brings the board up to date, shared documents included.
+- **Areas:** draw colored fields such as "Send this week". Cards on an area move along with it.
 - **Status with history:** idea, ready to send, sent, interview, offer, rejected or paused. Every change keeps its date, with
   undo and redo.
 - **Documents:** drop PDFs onto a job. Several versions stay side by side, the newest first and marked with a star, each with a preview, and you can
@@ -25,7 +26,7 @@ version was the newest and which one I had sent. All companies and people in the
 - **Uploading to a job portal:** choose the PDFs, and the app puts copies of them into one folder and opens it. Umlauts
   and accents in file names are spelled out, because some portals reject them. Afterwards
   "Mark as sent" ticks the documents and sets the status in one step.
-- **Trash:** drag a card, a company, an area or a PDF onto the trash can. You can restore it for 30 days.
+- **Trash:** drag a card, a job, an area or a PDF onto the trash can. You can restore it for 30 days.
 - **Suggestions from Claude (optional):** Claude reads a posting and fills in the form, you check it and save.
 - Light and dark mode.
 
@@ -124,7 +125,7 @@ Some decisions and their reasons:
 
 ## What is missing
 
-- Shared documents cannot be removed yet.
+- Shared documents cannot be removed in the app yet, only by deleting the file and clicking Refresh.
 - When you delete a job for good, its PDFs stay in the folder.
 - When you rename a company on the board, its folder keeps the old name.
 

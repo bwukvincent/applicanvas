@@ -41,11 +41,11 @@ const EXAMPLES = [
 
 function showWelcome() {
   const cards = EXAMPLES.map(([company, title, status, text]) => {
-    const frame = element("div", "frame", "");
-    const card = element("div", `job ${status}`, "");
-    card.append(element("b", "", title), element("span", "", text));
-    frame.append(element("div", "name", company), card);
-    return frame;
+    const card = element("div", "card", "");
+    const job = element("div", `job ${status}`, "");
+    job.append(element("b", "", title), element("span", "", text));
+    card.append(element("div", "name", company), job);
+    return card;
   });
   const examples = element("div", "examples", "");
   examples.append(...cards);
@@ -482,8 +482,8 @@ async function showFirstHint() {
   if ((await request("/api/originals")).possible) showOriginals(originals);
   details.replaceChildren(
     element("h2", "", "Your board is ready"),
-    element("p", "", "Every job starts as an idea. Click a card to set its status, for example to “Sent”."),
-    element("p", "", "Drag companies wherever you like, and drop new PDFs straight onto a card. From now on the board only works with its own copies."),
+    element("p", "", "Every job starts as an idea. Click a job to set its status, for example to “Sent”."),
+    element("p", "", "Drag the cards wherever you like, and drop new PDFs straight onto a job. Right-click a card for more. From now on the board only works with its own copies."),
     element("h3", "", "Sorted on your computer"),
     element("p", "", "The copies of your PDFs now lie in one folder per company, with one folder per job in it."),
     openFolder, status, originals, done,

@@ -9,7 +9,7 @@ from unicodedata import normalize
 from unittest.mock import patch
 
 from applicanvas import originals
-from applicanvas.database import add_company, add_document, add_job, connect, documents_of, prepare, trash_document
+from applicanvas.database import add_company, add_document, add_job, add_shared_document, all_shared_documents, connect, documents_of, include_shared_document, prepare, trash_document
 from applicanvas.files import clean, fill_upload_folder, new_job_folder, rename_pdf
 from applicanvas.originals import find_copied, put_into_trash
 from applicanvas.refresh import FolderEmpty, refresh
@@ -84,14 +84,14 @@ class RefreshTest(FolderTest):
         return {document["path"] for document in documents_of(self.db, self.job)}
 
     def test_nothing_changed(self):
-        self.assertEqual(refresh(self.db, self.data, TODAY), {"added": [], "removed": [], "unclear": []})
+        self.assertEqual(refresh(self.db, self.data, TODAY), {"added": [], "removed": [], "unclear": [], "missing": []})
 
     def test_deleted_and_new_files(self):
         (self.data / "heron" / "CV.pdf").unlink()
         self.write(self.data / "heron" / "Resume 2027.pdf", b"new")
         self.write(self.data / "heron" / "scan.pdf", b"?")
         found = refresh(self.db, self.data, TODAY)
-        self.assertEqual(found, {"added": ["heron/Resume 2027.pdf"], "removed": ["heron/CV.pdf"], "unclear": ["heron/scan.pdf"]})
+        self.assertEqual(found, {"added": ["heron/Resume 2027.pdf"], "removed": ["heron/CV.pdf"], "unclear": ["heron/scan.pdf"], "missing": []})
         self.assertEqual(self.paths(), {"heron/Cover letter.pdf", "heron/Resume 2027.pdf"})
 
     def test_deleted_in_the_app_stays_deleted(self):
@@ -99,6 +99,21 @@ class RefreshTest(FolderTest):
         before = self.paths()
         refresh(self.db, self.data, TODAY)
         self.assertEqual(self.paths(), before)
+
+    def test_shared_documents(self):
+        for name in ("Grades", "Old", "Sent"):
+            add_shared_document(self.db, f"shared-documents/{name}.pdf", TODAY)
+        ids = {document["path"]: document["id"] for document in all_shared_documents(self.db)}
+        include_shared_document(self.db, self.job, ids["shared-documents/Sent.pdf"], True)
+        self.write(self.data / "shared-documents" / "Grades.pdf", b"1")
+        self.write(self.data / "shared-documents" / "Prüfungsordnung.pdf", b"2")
+        self.assertEqual(refresh(self.db, self.data, TODAY), {
+            "added": ["shared-documents/Prüfungsordnung.pdf"], "removed": ["shared-documents/Old.pdf"], "unclear": [],
+            "missing": ["shared-documents/Sent.pdf"],    # it was sent, so the board does not forget it
+        })
+        names = {document["path"].split("/")[1] for document in all_shared_documents(self.db)}
+        self.assertEqual(names, {"Grades.pdf", "Prüfungsordnung.pdf", "Sent.pdf"})
+        self.assertEqual(refresh(self.db, self.data, TODAY)["added"], [])
 
     def test_missing_folder_changes_nothing(self):
         (self.data / "heron").rename(self.root / "elsewhere")

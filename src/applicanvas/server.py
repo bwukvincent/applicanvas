@@ -21,11 +21,13 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from applicanvas.database import (
     add_area,
+    add_card,
     add_document,
     add_job,
     add_shared_document,
     add_status,
     all_areas,
+    all_cards,
     all_companies,
     all_jobs,
     all_shared_documents,
@@ -47,7 +49,9 @@ from applicanvas.database import (
     include_shared_document,
     job_names,
     mark_document,
-    move_company,
+    label_card,
+    move_card,
+    move_job,
     next_redo,
     prepare,
     record_sent,
@@ -60,7 +64,7 @@ from applicanvas.database import (
     shared_document_by_id,
     shared_documents_of,
     trash_area,
-    trash_company,
+    trash_card,
     trash_document,
     trash_job,
     trashed_areas,
@@ -95,7 +99,7 @@ class Position(BaseModel):
     y: float
 
 
-class MovedCompany(Position):
+class MovedCard(Position):
     id: int
 
 
@@ -108,8 +112,8 @@ class Area(Position):
 
 
 class ChangedArea(Area):
-    """If the area was moved, the companies on it moved along."""
-    companies: list[MovedCompany] = []
+    """If the area was moved, the cards on it moved along."""
+    cards: list[MovedCard] = []
 
 
 class StatusChange(BaseModel):
@@ -135,6 +139,19 @@ class CompanyName(BaseModel):
     name: str = Field(min_length=1)
 
 
+class CardLabel(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+    label: str | None = None
+
+
+class NewCard(CardLabel):
+    company: str = Field(min_length=1)
+
+
+class ChosenCard(BaseModel):
+    card_id: int
+
+
 class EditedJob(JobFacts):
     company: str = Field(min_length=1)
 
@@ -149,6 +166,41 @@ class NewJob(JobFacts):
 def list_companies():
     with closing(connect(FOLDER)) as db:
         return [dict(company) for company in all_companies(db)]
+
+
+@app.get("/api/cards")
+def list_cards():
+    with closing(connect(FOLDER)) as db:
+        return [dict(card) for card in all_cards(db)]
+
+
+@app.post("/api/cards", status_code=201)
+def create_card(new: NewCard):
+    """An empty card. The company may already have others."""
+    with closing(connect(FOLDER)) as db, db:
+        return {"id": add_card(db, find_or_add_company(db, new.company), new.label or None)}
+
+
+@app.put("/api/cards/{card_id}/label", status_code=204)
+def update_card_label(card_id: int, card: CardLabel):
+    with closing(connect(FOLDER)) as db, db:
+        if not label_card(db, card_id, card.label):
+            raise HTTPException(404, "This card does not exist.")
+
+
+@app.put("/api/cards/{card_id}/position", status_code=204)
+def update_card_position(card_id: int, position: Position):
+    with closing(connect(FOLDER)) as db, db:
+        if not move_card(db, card_id, position.x, position.y):
+            raise HTTPException(404, "This card does not exist.")
+
+
+@app.delete("/api/cards/{card_id}", status_code=204)
+def move_card_to_trash(card_id: int):
+    """All jobs of the card at once: either all of them are in the trash or none."""
+    with closing(connect(FOLDER)) as db, db:
+        if not trash_card(db, card_id, date.today().isoformat()):
+            raise HTTPException(404, "This card is not on the board.")
 
 
 @app.get("/api/jobs")
@@ -203,12 +255,12 @@ def edit_job(job_id: int, edited: EditedJob):
         update_job(db, job_id, edited.model_dump(mode="json"))
 
 
-@app.put("/api/jobs/{job_id}/company", status_code=204)
-def move_job(job_id: int, company: CompanyName):
-    """The card was dropped onto another company."""
+@app.put("/api/jobs/{job_id}/card", status_code=204)
+def move_job_to_card(job_id: int, chosen: ChosenCard):
+    """The job was dropped onto another card. If that belongs to another company, the job does too from now on."""
     with closing(connect(FOLDER)) as db, db:
-        if not change_company(db, job_id, company.name):
-            raise HTTPException(404, "This job does not exist.")
+        if not move_job(db, job_id, chosen.card_id):
+            raise HTTPException(404, "This job or this card does not exist.")
 
 
 @app.delete("/api/jobs/{job_id}", status_code=204)
@@ -226,14 +278,6 @@ def update_company_name(company_id: int, company: CompanyName):
         if new_id is None:
             raise HTTPException(404, "This company does not exist.")
     return {"id": new_id}
-
-
-@app.delete("/api/companies/{company_id}", status_code=204)
-def move_company_to_trash(company_id: int):
-    """All jobs of the company at once: either all of them are in the trash or none."""
-    with closing(connect(FOLDER)) as db, db:
-        if not trash_company(db, company_id, date.today().isoformat()):
-            raise HTTPException(404, "This company has no jobs on the board.")
 
 
 @app.get("/api/trash")
@@ -554,14 +598,6 @@ def confirm_sent(job_id: int, choice: UploadChoice):
         record_sent(db, job_id, choice.documents, choice.shared_documents, date.today().isoformat())
 
 
-@app.put("/api/companies/{company_id}/position")
-def update_company_position(company_id: int, position: Position):
-    with closing(connect(FOLDER)) as db, db:
-        if not move_company(db, company_id, position.x, position.y):
-            raise HTTPException(404, "This company does not exist.")
-    return position
-
-
 @app.post("/api/jobs/{job_id}/status-changes", status_code=201)
 def change_status(job_id: int, change: StatusChange):
     """Appends an entry to the history."""
@@ -603,13 +639,13 @@ def create_area(area: Area):
 
 @app.put("/api/areas/{area_id}", status_code=204)
 def change_area(area_id: int, area: ChangedArea):
-    """Area and companies in one transaction: either everything has moved or nothing."""
+    """Area and cards in one transaction: either everything has moved or nothing."""
     with closing(connect(FOLDER)) as db, db:
-        if not update_area(db, area_id, area.model_dump(exclude={"companies"})):
+        if not update_area(db, area_id, area.model_dump(exclude={"cards"})):
             raise HTTPException(404, "This area does not exist.")
-        for company in area.companies:
-            if not move_company(db, company.id, company.x, company.y):
-                raise HTTPException(404, "One of the companies does not exist.")    # undoes the changes above too
+        for card in area.cards:
+            if not move_card(db, card.id, card.x, card.y):
+                raise HTTPException(404, "One of the cards does not exist.")    # undoes the changes above too
 
 
 @app.delete("/api/areas/{area_id}", status_code=204)

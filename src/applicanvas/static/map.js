@@ -12,8 +12,9 @@ const trashButton = document.getElementById("open-trash");
 const suggestionsButton = document.getElementById("open-suggestions");
 
 let companies = [];
+let cards = [];    // the tiles on the board. Each one belongs to a company, and a company can have several
 let jobs = [];
-let areas = [];    // fields you draw on the board, they lie behind the companies
+let areas = [];    // fields you draw on the board, they lie behind the cards
 let suggestions = [];
 let trash = { jobs: [], documents: [], areas: [] };
 let sharedDocuments = [];    // each one is stored once and can be ticked for many jobs
@@ -33,8 +34,8 @@ async function request(address, method = "GET", data) {
 }
 
 async function load() {
-  [companies, jobs, trash, sharedDocuments, areas] = await Promise.all(
-    ["/api/companies", "/api/jobs", "/api/trash", "/api/shared-documents", "/api/areas"].map(address => request(address)),
+  [companies, cards, jobs, trash, sharedDocuments, areas] = await Promise.all(
+    ["/api/companies", "/api/cards", "/api/jobs", "/api/trash", "/api/shared-documents", "/api/areas"].map(address => request(address)),
   );
   trashButton.querySelector("span").textContent = trash.jobs.length + trash.documents.length + trash.areas.length || "";
   await loadSuggestions();
@@ -51,24 +52,41 @@ async function loadSuggestions() {
 
 /* ---------- Arranging: the saved place, otherwise a calculated one ---------- */
 
-const GRID = 24;    // distance between the dots, frames snap to them
+const GRID = 24;    // distance between the dots, cards snap to them
 const GAP = 2 * GRID;
 
-/** Fills columns from the left: every frame goes to the column that is the shortest so far. */
+/** Fills columns from the left: every card goes to the column that is the shortest so far. */
 function arrange() {
-  if (!companies.length) return;
-  const width = companies[0].button.offsetWidth;
-  const area = companies.reduce((sum, c) => sum + (width + GAP) * (c.button.offsetHeight + GAP), 0);
+  if (!cards.length) return;
+  const width = cards[0].button.offsetWidth;
+  const area = cards.reduce((sum, c) => sum + (width + GAP) * (c.button.offsetHeight + GAP), 0);
   const count = Math.max(1, Math.round(Math.sqrt(area * 1.6) / (width + GAP)));    // about as wide as a screen
-  const heights = Array(Math.min(count, companies.length)).fill(0);
-  // In the order they were added, so that a new company does not push the others around
-  for (const company of [...companies].sort((a, b) => a.id - b.id)) {
+  const heights = Array(Math.min(count, cards.length)).fill(0);
+  // In the order they were added, so that a new card does not push the others around. The server sends them like that
+  for (const card of cards) {
     const column = heights.indexOf(Math.min(...heights));
     const calculated = { x: column * (width + GAP), y: heights[column] };
-    // Moved frames keep their column slot, otherwise all others would jump after every move
-    heights[column] += Math.ceil((company.button.offsetHeight + GAP) / GRID) * GRID;
-    company.place = company.x == null ? calculated : { x: company.x, y: company.y };
+    // Moved cards keep their column slot, otherwise all others would jump after every move
+    heights[column] += Math.ceil((card.button.offsetHeight + GAP) / GRID) * GRID;
+    card.place = card.x == null ? calculated : { x: card.x, y: card.y };
   }
+}
+
+/** The free place that is closest to this card: beside it, below it, then further away. */
+function freePlaceNear(card, newCard) {
+  const box = (place, node) => ({ ...place, right: place.x + node.offsetWidth, bottom: place.y + node.offsetHeight });
+  const others = cards.filter(c => c !== newCard).map(c => box(c.place, c.button));
+  const isFree = place => {
+    const mine = box(place, newCard.button);
+    return others.every(o => mine.x >= o.right || mine.right <= o.x || mine.y >= o.bottom || mine.bottom <= o.y);
+  };
+  const { x, y } = card.place;
+  const wide = card.button.offsetWidth + GAP;
+  const below = card.button.offsetHeight + GAP;
+  const places = [];
+  for (let step = 1; step <= 40; step++) places.push([step * wide, 0], [0, below + (step - 1) * 4 * GRID], [-step * wide, 0]);
+  const place = places.map(([dx, dy]) => ({ x: snap(x + dx), y: snap(y + dy) })).find(isFree);
+  return place ?? { x: snap(edges(0).right + GAP), y: snap(y) };
 }
 
 /* ---------- Drawing ---------- */
@@ -99,30 +117,37 @@ function iconButton(className, icon, tip, onClick) {
   return button;
 }
 
-/** Creates the areas and one frame for every company with a card for each of its jobs. */
+const cardName = card => card.label ? `${card.company}, ${card.label}` : card.company;
+
+/** Creates the areas and the cards with their jobs. */
 function build() {
   world.replaceChildren();
-  areas.forEach(buildArea);    // first, so that they lie behind the frames
-  for (const company of companies) {
-    company.button = element("section", "frame", "");
-    const name = element("button", "name", company.name);
-    name.dataset.tip = "Drag to move, click to rename";
-    name.addEventListener("click", () => showDetails(company));
-    company.button.append(name);
-    for (const job of jobs.filter(j => j.company_id === company.id)) {
+  areas.forEach(buildArea);    // first, so that they lie behind the cards
+  for (const card of cards) {
+    card.button = element("section", "card", "");
+    const name = element("button", "name", card.company);
+    if (card.label) name.append(element("span", "label", card.label));
+    name.dataset.tip = "Drag to move, click to rename, right-click for more";
+    name.addEventListener("click", () => showDetails(card));
+    card.button.append(name);
+    const own = jobs.filter(j => j.card_id === card.id);
+    if (!own.length) card.button.append(element("p", "empty", "Drag jobs here"));
+    for (const job of own) {
       job.button = element("button", `job ${job.status}`, "");
       job.button.append(element("b", "", job.title), element("span", "", shortStatus(job)));
       job.button.addEventListener("click", () => showDetails(job));
       makeDraggable(job.button, job.button, () => startCarryingJob(job));
       acceptFiles(job.button, files => showUpload(job, files));
-      company.button.append(job.button);
+      openMenuOn(job.button, () => jobMenu(job));
+      card.button.append(job.button);
     }
-    makeDraggable(company.button, company.button, () => startMovingCompany(company));
-    world.append(company.button);
+    makeDraggable(card.button, card.button, () => startMovingCard(card));
+    openMenuOn(card.button, () => cardMenu(card));
+    world.append(card.button);
   }
 }
 
-/** Puts every area and every frame in its place. */
+/** Puts every area and every card in its place. */
 function place() {
   arrange();
   for (const area of areas) {
@@ -130,7 +155,7 @@ function place() {
     area.button.style.left = `${area.x}px`;
     area.button.style.top = `${area.y}px`;
   }
-  for (const { button, place } of companies) {
+  for (const { button, place } of cards) {
     button.style.left = `${place.x}px`;
     button.style.top = `${place.y}px`;
   }
@@ -140,14 +165,16 @@ function place() {
 
 const snap = value => Math.round(value / GRID) * GRID;
 
-function startMovingCompany(company) {
-  const { place: from, x, y } = company;
+const savePlace = card => request(`/api/cards/${card.id}/position`, "PUT", { x: card.x, y: card.y });
+
+function startMovingCard(card) {
+  const { place: from, x, y } = card;
   return {
-    move(dx, dy) { company.x = snap(from.x + dx); company.y = snap(from.y + dy); },
-    moveExactly(dx, dy) { company.x = from.x + dx; company.y = from.y + dy; },
-    undo() { company.x = x; company.y = y; },
-    save: () => request(`/api/companies/${company.id}/position`, "PUT", { x: company.x, y: company.y }),
-    trash: () => moveToTrash(`/api/companies/${company.id}`, `All jobs of ${company.name} are`),
+    move(dx, dy) { card.x = snap(from.x + dx); card.y = snap(from.y + dy); },
+    moveExactly(dx, dy) { card.x = from.x + dx; card.y = from.y + dy; },
+    undo() { card.x = x; card.y = y; },
+    save: () => savePlace(card),
+    trash: () => trashCard(card),
   };
 }
 
@@ -160,7 +187,7 @@ function makeDraggable(handle, node, start) {
   let dragged = false;
 
   handle.addEventListener("pointerdown", down => {
-    if (down.button !== 0) return;
+    if (down.button !== 0 || down.ctrlKey) return;    // on a Mac, Ctrl and a click is a right-click
     down.stopPropagation();    // otherwise whatever lies behind would move as well
     const drag = start();
     dragged = false;
@@ -227,7 +254,7 @@ function showTrashTarget(visible, e) {
   trashButton.classList.toggle("over", visible && isOver(trashButton, e));
 }
 
-/** Cards and documents stay where they are, a copy follows the mouse. */
+/** Jobs and documents stay where they are, a copy follows the mouse. */
 function startCarrying(node, trash) {
   const box = node.getBoundingClientRect();
   let copy = null;
@@ -248,7 +275,7 @@ function startCarrying(node, trash) {
   };
 }
 
-/** A card can also be dropped onto another company, then the job belongs there. */
+/** A job can also be dropped onto another card. */
 function startCarryingJob(job) {
   const carrying = startCarrying(job.button, () => trashJob(job));
   let target;
@@ -256,28 +283,164 @@ function startCarryingJob(job) {
     ...carrying,
     move(dx, dy, e) {
       carrying.move(dx, dy, e);
-      const frame = document.elementFromPoint(e.clientX, e.clientY)?.closest(".frame");    // what you see on top counts
+      const above = document.elementFromPoint(e.clientX, e.clientY)?.closest(".card");    // what you see on top counts
       target?.button.classList.remove("drop");
-      target = companies.find(c => c.button === frame && c.id !== job.company_id);
+      target = cards.find(c => c.button === above && c.id !== job.card_id);
       target?.button.classList.add("drop");
     },
     undo() {
       carrying.undo();
       target?.button.classList.remove("drop");
     },
-    drop: async () => {
-      if (!target) return;
-      try {
-        await request(`/api/jobs/${job.id}/company`, "PUT", { name: target.name });
-      } catch {
-        message.textContent = "The job was not moved. Is the server still running?";
-        return;
-      }
+    drop: async () => { if (target) await moveJob(job, target); },
+  };
+}
+
+async function moveJob(job, card) {
+  try {
+    await request(`/api/jobs/${job.id}/card`, "PUT", { card_id: card.id });
+  } catch {
+    message.textContent = "The job was not moved. Is the server still running?";
+    return;
+  }
+  closeDetails();
+  await load();
+  message.textContent = card.company_id === job.company_id
+    ? `“${job.title}” is now on the card “${cardName(card)}”.` : `“${job.title}” now belongs to ${card.company}.`;
+}
+
+/* ---------- The menu of the right mouse button ---------- */
+
+const menu = document.getElementById("menu");
+
+/** entries are [symbol, tooltip, what a click does]. Without a symbol the text itself is shown, for example the name of a card. */
+function showMenu(at, entries) {
+  menu.replaceChildren(...entries.map(([icon, text, onClick]) => {
+    const choose = () => { menu.hidden = true; hideTip(); onClick(at); };
+    const button = icon ? iconButton("", icon, text, choose) : element("button", "", text);
+    if (!icon) button.addEventListener("click", choose);
+    button.setAttribute("role", "menuitem");
+    return button;
+  }));
+  menu.classList.toggle("names", !entries[0][0]);
+  menu.hidden = false;
+  menu.style.left = `${Math.min(at.x, innerWidth - menu.offsetWidth - 8)}px`;
+  menu.style.top = `${Math.min(at.y, innerHeight - menu.offsetHeight - 8)}px`;
+  menu.firstChild.focus();
+}
+
+function openMenuOn(node, entries) {
+  node.addEventListener("contextmenu", e => {
+    e.preventDefault();
+    e.stopPropagation();    // otherwise the menu of what lies behind would open too
+    hideTip();
+    // opened with the keyboard there is no pointer, then it opens at the element
+    showMenu(e.clientX || e.clientY ? { x: e.clientX, y: e.clientY } : node.getBoundingClientRect(), entries(e));
+  });
+}
+
+menu.addEventListener("keydown", e => {
+  const buttons = [...menu.children];
+  const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key];
+  if (!step) return;
+  e.preventDefault();
+  buttons.at((buttons.indexOf(document.activeElement) + step) % buttons.length).focus();
+});
+addEventListener("keydown", e => { if (e.key === "Escape") menu.hidden = true; });
+for (const type of ["pointerdown", "wheel"]) {
+  addEventListener(type, e => { if (!menu.contains(e.target)) menu.hidden = true; }, true);    // true: before the board reacts
+}
+addEventListener("blur", () => { menu.hidden = true; });    // you switched to another window
+
+const cardMenu = card => [
+  ["copy", "Duplicate card, without jobs", () => duplicateCard(card)],
+  ["pencil", "Edit name and label", () => showDetails(card)],
+  ["trash3", "Move to trash", () => trashCard(card)],
+];
+
+const otherCards = job => cards.filter(c => c.company_id === job.company_id && c.id !== job.card_id);
+
+const jobMenu = job => [
+  ...otherCards(job).length ? [["arrow-left-right", "Move to another card", at =>
+    showMenu(at, otherCards(job).map(card => ["", cardName(card), () => moveJob(job, card)]))]] : [],
+  ["window-plus", "Move to a new card", async () => {
+    const card = await duplicateCard(cards.find(c => c.id === job.card_id));
+    if (!card) return;
+    await moveJob(job, card);
+    editLabel(card.id);
+  }],
+  ["pencil", "Edit job", () => showJobForm(job)],
+  ["trash3", "Move to trash", () => trashJob(job)],
+];
+
+openMenuOn(map, e => {
+  const place = { x: snap((e.clientX - view.x) / view.zoom), y: snap((e.clientY - view.y) / view.zoom) };
+  return [
+    ["window-plus", "New card", () => showNewCard(place)],
+    ["file-earmark-plus", "Add job", () => showJobForm()],
+    ["plus-square-dotted", "Add area", addArea],
+  ];
+});
+
+/* ---------- Cards ---------- */
+
+/** Another card for the same company, right beside it. Jobs exist only once, so it starts empty. */
+async function duplicateCard(card) {
+  try {
+    const { id } = await request("/api/cards", "POST", { company: card.company });
+    await load();
+    const added = cards.find(c => c.id === id);
+    Object.assign(added, freePlaceNear(cards.find(c => c.id === card.id), added));
+    await savePlace(added);
+    place();
+    editLabel(id);
+    message.textContent = "";
+    return added;
+  } catch {
+    message.textContent = "The card was not added. Is the server still running?";
+  }
+}
+
+function editLabel(cardId) {
+  showDetails(cards.find(c => c.id === cardId));
+  details.querySelector("[name=label]").focus();
+}
+
+/** A card for any company, at the place you clicked. */
+function showNewCard(place) {
+  closeDetails();
+  const form = element("form", "", "");
+  form.append(
+    iconButton("close", "x-lg", "Cancel", closeDetails),
+    element("h2", "", "New card"),
+    ...companyFields(), labelField(), element("button", "save", "Add card"),
+  );
+  form.addEventListener("submit", async e => {
+    e.preventDefault();
+    try {
+      const { id } = await request("/api/cards", "POST", { company: form.elements.company.value, label: form.elements.label.value });
+      await savePlace({ id, ...place });
       closeDetails();
       await load();
-      message.textContent = `“${job.title}” now belongs to ${target.name}.`;
-    },
-  };
+      message.textContent = "";
+    } catch {
+      message.textContent = "The card was not added. Is the server still running?";
+    }
+  });
+  details.replaceChildren(form);
+  details.hidden = false;
+  form.elements.company.focus();
+}
+
+function labelField(label = "") {
+  const input = Object.assign(document.createElement("input"), { name: "label", autocomplete: "off", value: label, placeholder: "Rejected, Hamburg …" });
+  return field("Label (optional)", input);
+}
+
+async function trashCard(card) {
+  const isEmpty = !jobs.some(job => job.card_id === card.id);
+  const moved = await moveToTrash(`/api/cards/${card.id}`, `All jobs on the card “${cardName(card)}” are`);
+  if (moved && isEmpty) message.textContent = `The empty card “${cardName(card)}” is deleted.`;
 }
 
 /* ---------- Moving and zooming the view ---------- */
@@ -301,7 +464,7 @@ function zoomBy(factor, mouseX, mouseY) {
 function edges(margin) {
   const boxes = [
     ...areas.map(a => ({ x: a.x, y: a.y, width: a.width, height: a.height })),
-    ...companies.map(c => ({ ...c.place, width: c.button.offsetWidth, height: c.button.offsetHeight })),
+    ...cards.map(c => ({ ...c.place, width: c.button.offsetWidth, height: c.button.offsetHeight })),
   ];
   return {
     left: Math.min(...boxes.map(b => b.x)) - margin,
@@ -312,7 +475,7 @@ function edges(margin) {
 }
 
 function showAll() {
-  if (!companies.length && !areas.length) return;
+  if (!cards.length && !areas.length) return;
   const { left, top, right, bottom } = edges(GAP);
   const header = 76;    // room for the title
   const width = innerWidth - (details.hidden ? 0 : details.offsetWidth % innerWidth);    // only the part the details leave free
@@ -325,7 +488,7 @@ function showAll() {
   applyView();
 }
 
-map.addEventListener("pointerdown", e => { if (e.button === 0) map.setPointerCapture(e.pointerId); });
+map.addEventListener("pointerdown", e => { if (e.button === 0 && !e.ctrlKey) map.setPointerCapture(e.pointerId); });
 map.addEventListener("pointermove", e => {
   if (!map.hasPointerCapture(e.pointerId)) return;
   view.x += e.movementX;
@@ -404,8 +567,9 @@ function showDetails(entry) {
       iconButton("", "trash3", "Move to trash", () => trashJob(entry)),
     );
   }
-  if (companies.includes(entry)) {
-    details.append(element("h2", "", entry.name), element("p", "", entry.note ?? ""), nameForm(entry));
+  if (cards.includes(entry)) {
+    const company = companies.find(c => c.id === entry.company_id);
+    details.append(element("h2", "", cardName(entry)), element("p", "", company.note ?? ""), cardForm(entry));
   } else {
     details.append(
       element("h2", "", entry.title),
@@ -424,7 +588,7 @@ function showDetails(entry) {
       details.append(link);
     }
     details.append(statusSelect(entry), undoRedoButtons(entry));
-    details.append(element("h3", "", "Documents"));
+    details.append(sectionTitle("file-earmark-text", "Documents"));
     const pages = element("div", "pages", "");
     for (const [kind, label] of Object.entries(KIND)) {
       const versions = entry.documents.filter(doc => doc.kind === kind);    // the server sends the newest first
@@ -436,7 +600,10 @@ function showDetails(entry) {
     details.append(pages);
     details.append(uploadArea(files => showUpload(entry, files)));
     if (sharedDocuments.length) {
-      details.append(element("h3", "", "Shared documents"), ...sharedDocuments.map(doc => includedRow(entry, doc)));
+      details.append(
+        sectionTitle("folder2-open", "Shared documents"),
+        ...sharedDocuments.map(doc => includedRow(entry, doc)),
+      );
     }
     if (entry.documents.length || sharedDocuments.length) {
       const prepare = element("button", "save", "Prepare upload");
@@ -456,30 +623,38 @@ function showDetails(entry) {
   details.hidden = false;
 }
 
-/** Renames a company. The name of another company puts both together. */
-function nameForm(company) {
+/** Changes the name of the company and the label of this card. The name of another company puts both together. */
+function cardForm(card) {
   const form = element("form", "", "");
-  const save = element("button", "save", "Save name");
-  const twin = name => companies.find(c => c !== company && c.name.toLowerCase() === name.toLowerCase());
+  const save = element("button", "save", "Save");
+  const twin = name => companies.find(c => c.id !== card.company_id && c.name.toLowerCase() === name.toLowerCase());
   form.append(
-    ...companyFields(company.name, name => twin(name) ? `“${twin(name).name}” is already on your board. All jobs will be in its frame.` : ""),
+    ...companyFields(card.company, name => twin(name) ? `“${twin(name).name}” is already on your board. Both become one company, cards with a label stay separate.` : ""),
+    labelField(card.label ?? ""),
     save,
-    element("p", "help", "Two frames for the same company? Give both the same name. To move a single job, drag its card onto the other company."),
+    element("p", "help", "The name counts for all cards of this company, the label only for this one. Move jobs by dragging them from card to card."),
   );
+  const another = element("button", "second", "Duplicate card, without jobs");
+  another.type = "button";
+  another.addEventListener("click", () => duplicateCard(card));
+  form.append(another);
   form.addEventListener("submit", async e => {
     e.preventDefault();
     save.disabled = true;
-    let id;
+    const { company, label } = form.elements;
     try {
-      ({ id } = await request(`/api/companies/${company.id}/name`, "PUT", { name: form.elements.company.value }));
+      await request(`/api/cards/${card.id}/label`, "PUT", { label: label.value });
+      if (company.value.trim() !== card.company) await request(`/api/companies/${card.company_id}/name`, "PUT", { name: company.value });
     } catch {
       save.disabled = false;
-      message.textContent = "The name was not saved. Is the server still running?";
+      message.textContent = "The card was not saved. Is the server still running?";
       return;
     }
     message.textContent = "";
     await load();
-    showDetails(companies.find(c => c.id === id));
+    const saved = cards.find(c => c.id === card.id);    // gone, if its jobs moved to the card of the other company
+    if (saved) showDetails(saved);
+    else closeDetails();
   });
   return form;
 }
@@ -626,14 +801,32 @@ function showSuggestions() {
 
 const fileName = doc => doc.path.split("/").pop();
 
-/** File name with a link and the date it was added. */
-function fileRow(doc, address) {
-  const row = element("div", "document", "");
-  const link = element("a", "", fileName(doc));
+const addedOn = doc => doc.added_on ? `Added ${formatDate(doc.added_on)}` : "Date unknown";
+
+function fileLink(doc, address, text) {
+  const link = element("a", "", text);
   link.href = `${address}/${doc.id}`;
   link.target = "_blank";
-  row.append(link, element("span", "", doc.added_on ? `Added ${formatDate(doc.added_on)}` : "Date unknown"));
+  return link;
+}
+
+/** A shared document in a list. The name is easier to read without "_" and ".pdf", the tooltip has the real one. */
+function sharedRow(doc) {
+  const row = element("div", "document", "");
+  const sheet = element("div", "sheet", "");
+  sheet.append(symbol("file-earmark-text"));
+  const about = element("div", "about", "");
+  const link = fileLink(doc, "/shared-documents", fileName(doc).replace(/\.pdf$/i, "").replaceAll("_", " "));
+  link.dataset.tip = `Open ${fileName(doc)}`;
+  about.append(link, element("span", "", addedOn(doc)));
+  row.append(sheet, about);
   return row;
+}
+
+function sectionTitle(icon, text) {
+  const title = element("h3", "", text);
+  title.prepend(symbol(icon));
+  return title;
 }
 
 /** Adds a checkbox to the row. save(checked) sends the change to the server. */
@@ -668,15 +861,14 @@ function newestBadge() {
 
 /** A document with its first page. The newest version is large, older ones are small below it. */
 function documentCard(job, doc, index, count) {
-  const row = fileRow(doc, "/documents");
-  row.classList.add("page");
+  const row = element("div", "document page", "");
   row.classList.toggle("older", index > 0);
-  const link = row.querySelector("a");
+  const link = fileLink(doc, "/documents", "");
   link.dataset.tip = "Open the PDF";
-  link.textContent = "";
   const picture = Object.assign(document.createElement("img"), { src: `/documents/${doc.id}/preview`, alt: "" });
   picture.addEventListener("error", () => picture.replaceWith(element("i", "", "No preview")));
   link.append(picture, fileName(doc));
+  row.append(link, element("span", "", addedOn(doc)));
   if (count > 1) {
     // The oldest version is A, so a letter never changes when a newer version is added
     const letter = String.fromCharCode(65 + count - 1 - index);
@@ -697,7 +889,7 @@ function documentCard(job, doc, index, count) {
 /** A shared document inside a job. The tick belongs to this job only. */
 function includedRow(job, doc) {
   const ticked = job.shared_documents.includes(doc.id);
-  return addCheckbox(fileRow(doc, "/shared-documents"), "Included", "This company received the document", ticked, async included => {
+  return addCheckbox(sharedRow(doc), "Included", "This company received the document", ticked, async included => {
     await request(`/api/jobs/${job.id}/shared-documents/${doc.id}`, "PUT", { included });
     job.shared_documents = job.shared_documents.filter(id => id !== doc.id).concat(included ? doc.id : []);
   });
@@ -744,13 +936,14 @@ async function recognize(file, folder) {
 async function refreshFromFolder() {
   message.textContent = "Comparing with the folder …";
   try {
-    const { added, removed, unclear } = await request("/api/refresh", "POST", {});
+    const { added, removed, unclear, missing } = await request("/api/refresh", "POST", {});
     closeDetails();
     await load();
     const parts = [];
     if (added.length) parts.push(`${added.length} added`);
     if (removed.length) parts.push(`${removed.length} moved to the trash, because the file is gone`);
-    if (unclear.length) parts.push(`${unclear.length} not recognized, please drop ${unclear.length === 1 ? "it" : "them"} onto the card (${unclear.map(path => path.split("/").pop()).join(", ")})`);
+    if (missing.length) parts.push(`${missing.length} shared ${missing.length === 1 ? "document is" : "documents are"} missing in the folder but ticked for a job (${missing.map(path => path.split("/").pop()).join(", ")})`);
+    if (unclear.length) parts.push(`${unclear.length} not recognized, please drop ${unclear.length === 1 ? "it" : "them"} onto the job (${unclear.map(path => path.split("/").pop()).join(", ")})`);
     message.textContent = parts.length ? `Refreshed: ${parts.join("; ")}.` : "The board matches the folder.";
   } catch (error) {
     message.textContent = error.message.endsWith("409")
@@ -833,13 +1026,14 @@ function showUploadChoice(job) {
   sent.type = "button";
   sent.dataset.tip = "After the upload: ticks these documents and sets the status to Sent, with today's date";
   const newest = Object.keys(KIND).map(kind => job.documents.find(doc => doc.kind === kind));    // the newest come first
-  const choice = (title, documents, name, isChosen) => documents.length ? [
-    element("h3", "", title),
+  const choice = (icon, title, documents, name, isChosen) => documents.length ? [
+    sectionTitle(icon, title),
     ...documents.map(doc => {
       const label = element("label", "choice", "");
       const box = Object.assign(document.createElement("input"), { type: "checkbox", name, value: doc.id, checked: isChosen(doc) });
-      const date = doc.added_on ? `Added ${formatDate(doc.added_on)}` : "Date unknown";
-      label.append(box, element("strong", "", fileName(doc)), element("span", "", date));
+      const about = element("div", "about", "");
+      about.append(element("strong", "", fileName(doc)), element("span", "", addedOn(doc)));
+      label.append(box, about);
       if (newest.includes(doc) && documents.filter(other => other.kind === doc.kind).length > 1) label.append(newestBadge());
       return label;
     }),
@@ -848,8 +1042,8 @@ function showUploadChoice(job) {
     iconButton("close", "x-lg", "Cancel", () => showDetails(job)),
     element("h2", "", `Upload for “${job.title}”`),
     element("p", "", "The chosen PDFs replace the ones in your upload folder. The originals stay where they are."),
-    ...choice("Documents", job.documents, "documents", doc => newest.includes(doc)),
-    ...choice("Shared documents", sharedDocuments, "shared_documents", doc => job.shared_documents.includes(doc.id)),
+    ...choice("file-earmark-text", "Documents", job.documents, "documents", doc => newest.includes(doc)),
+    ...choice("folder2-open", "Shared documents", sharedDocuments, "shared_documents", doc => job.shared_documents.includes(doc.id)),
     save, sent,
   );
   const update = () => { save.disabled = sent.disabled = !form.querySelector(":checked"); };
@@ -903,13 +1097,14 @@ addEventListener("drop", e => e.preventDefault());
 function showSharedDocuments() {
   closeDetails();
   const close = iconButton("close", "x-lg", "Close", closeDetails);
+  const title = element("h2", "", "Shared documents");
+  title.dataset.tip = "For every job: grades, enrollment and other proofs. Files you put into the folder yourself appear after Refresh.";
   details.replaceChildren(
     close,
-    element("h2", "", "Shared documents"),
-    element("p", "", "Grades, enrollment and other proofs. Each file is stored once. Open a job to tick what you included there."),
+    title,
     ...sharedDocuments.map(doc => {
       const count = jobs.filter(job => job.shared_documents.includes(doc.id)).length;
-      const row = fileRow(doc, "/shared-documents");
+      const row = sharedRow(doc);
       row.append(element("em", "", `${count} ${count === 1 ? "job" : "jobs"}`));
       row.append(iconButton("", "pencil", "Rename", () => showRename(row, doc)));
       return row;
@@ -974,16 +1169,16 @@ function buildArea(area) {
   world.append(area.button);
 }
 
-/** A company lies on an area if its center does. */
-function liesOn(area, company) {
-  const x = company.place.x + company.button.offsetWidth / 2;
-  const y = company.place.y + company.button.offsetHeight / 2;
+/** A card lies on an area if its center does. */
+function liesOn(area, card) {
+  const x = card.place.x + card.button.offsetWidth / 2;
+  const y = card.place.y + card.button.offsetHeight / 2;
   return x > area.x && x < area.x + area.width && y > area.y && y < area.y + area.height;
 }
 
 function startMovingArea(area) {
   const { x, y } = area;
-  const passengers = companies.filter(c => liesOn(area, c)).map(company => ({ company, ...startMovingCompany(company) }));
+  const passengers = cards.filter(c => liesOn(area, c)).map(card => ({ card, ...startMovingCard(card) }));
   return {
     move(dx, dy) {
       area.x = snap(x + dx);
@@ -997,7 +1192,7 @@ function startMovingArea(area) {
     },
     save: () => request(`/api/areas/${area.id}`, "PUT", {
       ...areaFacts(area),
-      companies: passengers.map(({ company: { id, x, y } }) => ({ id, x, y })),
+      cards: passengers.map(({ card: { id, x, y } }) => ({ id, x, y })),
     }),
     trash: () => trashArea(area),
   };
@@ -1017,7 +1212,7 @@ function startResizing(area) {
 
 /** A new area goes to the free space on the right, so it never covers anything. */
 async function addArea() {
-  const board = companies.length || areas.length ? edges(0) : { right: 0, top: 0 };
+  const board = cards.length || areas.length ? edges(0) : { right: 0, top: 0 };
   const area = {
     title: "New area", color: COLORS[areas.length % COLORS.length],
     x: snap(board.right + GAP), y: snap(board.top), width: 31 * GRID, height: 24 * GRID,
@@ -1070,7 +1265,7 @@ function showArea(area) {
   details.replaceChildren(
     close, iconButton("", "trash3", "Move to trash", () => trashArea(area)),
     element("h2", "", "Area"), field("Title", title), colors,
-    element("p", "", "Drag companies onto the area. When you move it, they move along. Drag its lower right corner to resize it."),
+    element("p", "", "Drag cards onto the area. When you move it, they move along. Drag its lower right corner to resize it."),
   );
   details.hidden = false;
   details.scrollTop = 0;
@@ -1213,7 +1408,7 @@ document.getElementById("add-job").addEventListener("click", () => showJobForm()
 
 document.getElementById("show-all").addEventListener("click", showAll);
 document.getElementById("rearrange").addEventListener("click", async () => {
-  if (!confirm("Forget where you put the companies and rearrange them? Your areas stay.")) return;
+  if (!confirm("Forget where you put the cards and rearrange them? Your areas stay.")) return;
   try {
     await request("/api/positions", "DELETE");
     closeDetails();
@@ -1225,10 +1420,10 @@ document.getElementById("rearrange").addEventListener("click", async () => {
 });
 addEventListener("keydown", e => { if (e.key === "Escape") closeDetails(); });
 
-// The height of a frame depends on the font, so arrange once more when it has arrived
+// The height of a card depends on the font, so arrange once more when it has arrived
 load().then(() => document.fonts.ready).then(() => {
   place();
   showAll();
-  if (!jobs.length && !suggestions.length && !trash.jobs.length) showWelcome();    // an area alone is not a start yet
+  if (!cards.length && !suggestions.length && !trash.jobs.length) showWelcome();    // an area alone is not a start yet
 }).catch(() => { message.textContent = "The data could not be loaded."; });
 showFolderName().catch(() => {});
