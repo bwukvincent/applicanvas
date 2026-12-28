@@ -936,12 +936,13 @@ async function recognize(file, folder) {
 async function refreshFromFolder() {
   message.textContent = "Comparing with the folder …";
   try {
-    const { added, removed, unclear, missing } = await request("/api/refresh", "POST", {});
+    const { added, renamed, removed, unclear, missing } = await request("/api/refresh", "POST", {});
     closeDetails();
     await load();
     const parts = [];
     if (added.length) parts.push(`${added.length} added`);
-    if (removed.length) parts.push(`${removed.length} moved to the trash, because the file is gone`);
+    if (renamed.length) parts.push(`${renamed.length} renamed`);
+    if (removed.length) parts.push(`${removed.length} removed, because the file is gone`);
     if (missing.length) parts.push(`${missing.length} shared ${missing.length === 1 ? "document is" : "documents are"} missing in the folder but ticked for a job (${missing.map(path => path.split("/").pop()).join(", ")})`);
     if (unclear.length) parts.push(`${unclear.length} not recognized, please drop ${unclear.length === 1 ? "it" : "them"} onto the job (${unclear.map(path => path.split("/").pop()).join(", ")})`);
     message.textContent = parts.length ? `Refreshed: ${parts.join("; ")}.` : "The board matches the folder.";

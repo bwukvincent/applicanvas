@@ -12,7 +12,7 @@ from applicanvas import originals
 from applicanvas.database import add_company, add_document, add_job, add_shared_document, all_shared_documents, connect, documents_of, include_shared_document, prepare, trash_document
 from applicanvas.files import clean, fill_upload_folder, new_job_folder, rename_pdf
 from applicanvas.originals import find_copied, put_into_trash
-from applicanvas.refresh import FolderEmpty, refresh
+from applicanvas.refresh import FolderEmpty, refresh, remember_contents
 
 TODAY = "2026-12-28"
 
@@ -84,14 +84,14 @@ class RefreshTest(FolderTest):
         return {document["path"] for document in documents_of(self.db, self.job)}
 
     def test_nothing_changed(self):
-        self.assertEqual(refresh(self.db, self.data, TODAY), {"added": [], "removed": [], "unclear": [], "missing": []})
+        self.assertEqual(refresh(self.db, self.data, TODAY), {"added": [], "renamed": [], "removed": [], "unclear": [], "missing": []})
 
     def test_deleted_and_new_files(self):
         (self.data / "heron" / "CV.pdf").unlink()
         self.write(self.data / "heron" / "Resume 2027.pdf", b"new")
         self.write(self.data / "heron" / "scan.pdf", b"?")
         found = refresh(self.db, self.data, TODAY)
-        self.assertEqual(found, {"added": ["heron/Resume 2027.pdf"], "removed": ["heron/CV.pdf"], "unclear": ["heron/scan.pdf"], "missing": []})
+        self.assertEqual(found, {"added": ["heron/Resume 2027.pdf"], "renamed": [], "removed": ["heron/CV.pdf"], "unclear": ["heron/scan.pdf"], "missing": []})
         self.assertEqual(self.paths(), {"heron/Cover letter.pdf", "heron/Resume 2027.pdf"})
 
     def test_deleted_in_the_app_stays_deleted(self):
@@ -108,12 +108,37 @@ class RefreshTest(FolderTest):
         self.write(self.data / "shared-documents" / "Grades.pdf", b"1")
         self.write(self.data / "shared-documents" / "Prüfungsordnung.pdf", b"2")
         self.assertEqual(refresh(self.db, self.data, TODAY), {
-            "added": ["shared-documents/Prüfungsordnung.pdf"], "removed": ["shared-documents/Old.pdf"], "unclear": [],
+            "added": ["shared-documents/Prüfungsordnung.pdf"], "renamed": [], "removed": ["shared-documents/Old.pdf"], "unclear": [],
             "missing": ["shared-documents/Sent.pdf"],    # it was sent, so the board does not forget it
         })
         names = {document["path"].split("/")[1] for document in all_shared_documents(self.db)}
         self.assertEqual(names, {"Grades.pdf", "Prüfungsordnung.pdf", "Sent.pdf"})
         self.assertEqual(refresh(self.db, self.data, TODAY)["added"], [])
+
+    def test_renamed_files_keep_their_entry(self):
+        self.write(self.data / "shared-documents" / "Notenübersicht.pdf", b"grades")
+        shared = add_shared_document(self.db, "shared-documents/Notenübersicht.pdf", "2026-12-12")
+        include_shared_document(self.db, self.job, shared, True)
+        remember_contents(self.db, self.data)
+        ids = {document["id"] for document in documents_of(self.db, self.job)}
+        for folder, old, new in (
+            ("shared-documents", "Notenübersicht", "Notenuebersicht"),
+            ("heron", "CV", "Lebenslauf neu"),
+            ("heron", "Cover letter", "cover letter"),
+        ):
+            (self.data / folder / f"{old}.pdf").rename(self.data / folder / f"{new}.pdf")
+        found = refresh(self.db, self.data, TODAY)
+        self.assertEqual(sorted(found.pop("renamed")), ["heron/Lebenslauf neu.pdf", "heron/cover letter.pdf", "shared-documents/Notenuebersicht.pdf"])
+        self.assertEqual(found, {"added": [], "removed": [], "unclear": [], "missing": []})
+        self.assertEqual({document["id"] for document in documents_of(self.db, self.job)}, ids)
+        document, = all_shared_documents(self.db)
+        self.assertEqual((document["id"], document["path"], document["added_on"]), (shared, "shared-documents/Notenuebersicht.pdf", "2026-12-12"))
+
+    def test_a_second_copy_is_not_a_renamed_file(self):
+        remember_contents(self.db, self.data)
+        self.write(self.data / "heron" / "Resume copy.pdf", (self.data / "heron" / "CV.pdf").read_bytes()[5:])
+        found = refresh(self.db, self.data, TODAY)
+        self.assertEqual((found["added"], found["renamed"]), (["heron/Resume copy.pdf"], []))
 
     def test_missing_folder_changes_nothing(self):
         (self.data / "heron").rename(self.root / "elsewhere")

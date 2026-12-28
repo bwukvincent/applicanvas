@@ -386,6 +386,20 @@ def set_shared_document_path(db, document_id, path):
     db.execute("UPDATE shared_document SET path = ? WHERE id = ?", (path, document_id))
 
 
+def set_document_path(db, document_id, path):
+    db.execute("UPDATE document SET path = ? WHERE id = ?", (path, document_id))
+
+
+def all_fingerprints(db):
+    """Pairs of a table and a row with id, path and fingerprint, for all documents."""
+    return [(table, row) for table in ("document", "shared_document") for row in db.execute(f"SELECT id, path, fingerprint FROM {table}")]
+
+
+def set_fingerprint(db, table, document_id, value):
+    assert table in ("document", "shared_document")
+    db.execute(f"UPDATE {table} SET fingerprint = ? WHERE id = ?", (value, document_id))
+
+
 def delete_unused_shared_document(db, document_id):
     """Returns False if a job lists the document as sent. Then it stays."""
     return db.execute(

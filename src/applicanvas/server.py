@@ -81,7 +81,7 @@ from applicanvas.mac import can_choose_folder, choose_folder, open_in_finder
 from applicanvas.originals import find_copied, put_into_trash
 from applicanvas.preview import beginning, first_page
 from applicanvas.recognize import kind_of, read_letter, split_folder_name
-from applicanvas.refresh import FolderEmpty, refresh
+from applicanvas.refresh import FolderEmpty, refresh, remember_contents
 from applicanvas.sorting import sort_files
 
 FOLDER = data_folder()
@@ -476,6 +476,7 @@ async def upload_document(job_id: int, kind: str, name: str, request: Request):
         try:
             with db:
                 add_document(db, job_id, kind, path.relative_to(FOLDER).as_posix(), date.today().isoformat())
+                remember_contents(db, FOLDER)
         except sqlite3.IntegrityError:
             path.unlink()
             raise HTTPException(422, "This kind of document does not exist.")
@@ -522,7 +523,9 @@ async def upload_shared_document(name: str, request: Request):
     folder.mkdir(exist_ok=True)
     path = save_pdf(folder, name, data).relative_to(FOLDER).as_posix()
     with closing(connect(FOLDER)) as db, db:
-        return {"id": add_shared_document(db, path, date.today().isoformat())}
+        document_id = add_shared_document(db, path, date.today().isoformat())
+        remember_contents(db, FOLDER)
+        return {"id": document_id}
 
 
 class FileName(BaseModel):
@@ -697,6 +700,7 @@ def main():
         with db:
             old_paths = delete_old_documents(db, deleted_until)
             empty_old_trash(db, deleted_until)
+            remember_contents(db, FOLDER)    # files from before the fingerprints
     for old_path in old_paths:
         delete_file(old_path)
     uvicorn.run(app, host="127.0.0.1", port=8000)    # 127.0.0.1: only this computer

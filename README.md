@@ -17,7 +17,7 @@ version was the newest and which one I had sent. All companies and people in the
 - **Easy start:** choose the folder with your applications, tidy or not. The app reads which company and job a cover letter
   is for, sorts the resumes by their file names, marks what it only guessed and asks about the rest. The copies end up in one
   folder per company and job. On a Mac you can then put the originals into the Trash, but only those with an identical copy.
-- **Refresh:** after you deleted or added PDFs in the folder yourself, one click brings the board up to date, shared documents included.
+- **Refresh:** after you deleted or added PDFs in the folder yourself, one click brings the board up to date, shared documents included. A renamed PDF keeps its ticks and dates.
 - **Areas:** draw colored fields such as "Send this week". Cards on an area move along with it.
 - **Status with history:** idea, ready to send, sent, interview, offer, rejected or paused. Every change keeps its date, with
   undo and redo.
