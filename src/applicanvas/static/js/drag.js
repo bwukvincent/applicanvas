@@ -2,7 +2,7 @@
 
 import { GRID, place, view } from "./board.js";
 import { moveJob, trashCard } from "./cards.js";
-import { details, message, trashButton } from "./elements.js";
+import { details, message, trashButton, world } from "./elements.js";
 import { cards, request } from "./state.js";
 import { hideTip } from "./tooltips.js";
 import { trashJob } from "./trash.js";
@@ -111,8 +111,10 @@ export function startCarrying(node, trash) {
         const host = details.contains(node) ? details : document.body;    // where its styles apply
         host.append(copy);
       }
-      const scale = Math.min(box.width, 220) / node.offsetWidth;
-      copy.style.transform = `translate(${e.clientX}px, ${e.clientY}px) scale(${scale}) translate(-50%, -50%)`;
+      // Inside the board, positions count in its units and not in those of the window
+      const { x, y, zoom } = world.contains(copy) ? view : { x: 0, y: 0, zoom: 1 };
+      const scale = Math.min(box.width, 220) / node.offsetWidth / zoom;
+      copy.style.transform = `translate(${(e.clientX - x) / zoom}px, ${(e.clientY - y) / zoom}px) scale(${scale}) translate(-50%, -50%)`;
     },
     undo() { copy?.remove(); },
     trash,

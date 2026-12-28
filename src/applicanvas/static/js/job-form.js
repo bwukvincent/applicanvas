@@ -1,8 +1,9 @@
 /* The form for a new job, for changing one and for checking a suggestion. */
 
 import { showAll } from "./board.js";
-import { closeDetails, details, element, field, formatDate, iconButton, message, STATUS } from "./elements.js";
+import { details, element, field, formatDate, iconButton, message, STATUS } from "./elements.js";
 import { showDetails } from "./job-details.js";
+import { closeDetails, unfold } from "./panel.js";
 import { companies, jobs, load, loadSuggestions, request, suggestions } from "./state.js";
 
 // Every field of the form: name in the database, label, type
@@ -60,7 +61,7 @@ function statusField() {
 
 /** Without a job the form adds a new one, with a job it edits that one. A suggestion fills in a new one. */
 export function showJobForm(job, suggestion) {
-  closeDetails();
+  if (!job) closeDetails();
   const form = element("form", "", "");
   const save = element("button", "save", "Save job");
   const cancel = iconButton("close", "x-lg", "Cancel", () => {
@@ -91,11 +92,12 @@ export function showJobForm(job, suggestion) {
     }
     message.textContent = "";
     await load();
+    if (!job) showAll();    // first, so that the board returns to this view with the new job on it
     showDetails(jobs.find(j => j.id === id));
-    if (!job) showAll();
   });
   details.replaceChildren(form);
-  details.hidden = false;
+  if (job) unfold(job);
+  else details.hidden = false;
   details.scrollTop = 0;
   form.querySelector("input").focus();
 }

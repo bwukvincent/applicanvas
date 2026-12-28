@@ -2,7 +2,8 @@
 
 import { showAll } from "./board.js";
 import { recognize } from "./documents.js";
-import { closeDetails, details, element, message } from "./elements.js";
+import { details, element, message } from "./elements.js";
+import { closeDetails } from "./panel.js";
 import { request } from "./state.js";
 import { filesIn, pdfsIn, showCheckStep } from "./welcome-check.js";
 

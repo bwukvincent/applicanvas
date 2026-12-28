@@ -1,8 +1,9 @@
 /* Documents: how they look in a list, dropping PDFs, marking versions. */
 
 import { makeDraggable, startCarrying } from "./drag.js";
-import { closeDetails, details, element, field, formatDate, iconButton, KIND, message, symbol } from "./elements.js";
+import { details, element, field, formatDate, iconButton, KIND, message, symbol } from "./elements.js";
 import { showDetails } from "./job-details.js";
+import { unfold } from "./panel.js";
 import { jobs, load, request } from "./state.js";
 import { trashDocument } from "./trash.js";
 
@@ -145,8 +146,6 @@ export async function showUpload(job, files) {
   if (!pdfs.length) return;
   const found = await Promise.all(pdfs.map(file => recognize(file)));
 
-  closeDetails();
-  job.button.classList.add("selected");
   const form = element("form", "", "");
   const save = element("button", "save", pdfs.length === 1 ? "Save document" : `Save ${pdfs.length} documents`);
   const cancel = iconButton("close", "x-lg", "Cancel", () => showDetails(job));
@@ -182,7 +181,6 @@ export async function showUpload(job, files) {
     showDetails(jobs.find(j => j.id === job.id));
   });
   details.replaceChildren(form);
-  details.hidden = false;
-  details.scrollTop = 0;
+  unfold(jobs.find(j => j.id === job.id));
   save.focus();
 }

@@ -2,9 +2,10 @@
 
 import { freePlaceNear, place } from "./board.js";
 import { savePlace } from "./drag.js";
-import { cardName, closeDetails, details, element, field, iconButton, message } from "./elements.js";
+import { cardName, details, element, field, iconButton, message } from "./elements.js";
 import { showDetails } from "./job-details.js";
 import { companyFields } from "./job-form.js";
+import { closeDetails } from "./panel.js";
 import { cards, companies, jobs, load, request } from "./state.js";
 import { moveToTrash } from "./trash.js";
 

@@ -1,7 +1,8 @@
 /* The panel of the shared documents: list, rename, add. */
 
 import { fileName, onlyPdfs, sharedRow, uploadArea } from "./documents.js";
-import { closeDetails, details, element, field, iconButton, message } from "./elements.js";
+import { details, element, field, iconButton, message } from "./elements.js";
+import { closeDetails } from "./panel.js";
 import { jobs, load, request, sharedDocuments } from "./state.js";
 
 export function showSharedDocuments() {

@@ -43,11 +43,6 @@ export const cardName = card => card.label ? `${card.company}, ${card.label}` : 
 
 export const formatDate = text => new Date(`${text}T00:00`).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
 
-export function closeDetails() {
-  details.hidden = true;
-  world.querySelectorAll(".selected").forEach(node => node.classList.remove("selected"));
-}
-
 export function field(label, input) {
   const wrapper = element("label", "field", label);
   wrapper.append(input);

@@ -1,6 +1,7 @@
 /* "Refresh" and the name of the open folder. */
 
-import { closeDetails, message } from "./elements.js";
+import { message } from "./elements.js";
+import { closeDetails } from "./panel.js";
 import { load, request } from "./state.js";
 
 /** Takes over what you changed in Finder. Only on request, so nothing disappears from the board on its own. */

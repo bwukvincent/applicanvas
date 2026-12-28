@@ -2,8 +2,9 @@
 
 import { addArea } from "./areas.js";
 import { place, showAll } from "./board.js";
-import { closeDetails, message, suggestionsButton, trashButton } from "./elements.js";
+import { message, suggestionsButton, trashButton } from "./elements.js";
 import { showJobForm, showSuggestions } from "./job-form.js";
+import { closeDetails } from "./panel.js";
 import { refreshFromFolder, showFolderName } from "./refresh.js";
 import { showSharedDocuments } from "./shared-documents.js";
 import { cards, load, loadSuggestions, request, suggestions, trash } from "./state.js";

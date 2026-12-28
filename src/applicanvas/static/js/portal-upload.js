@@ -1,14 +1,13 @@
 /* "Prepare upload": chooses the PDFs for a job portal and marks them as sent. */
 
 import { addedOn, fileName, newestBadge } from "./documents.js";
-import { closeDetails, details, element, formatDate, iconButton, KIND, message, sectionTitle, STATUS } from "./elements.js";
+import { details, element, formatDate, iconButton, KIND, message, sectionTitle, STATUS } from "./elements.js";
 import { showDetails } from "./job-details.js";
+import { unfold } from "./panel.js";
 import { jobs, load, request, sharedDocuments } from "./state.js";
 
 /** Asks which PDFs the portal wants. The server copies them into the upload folder and opens it. */
 export function showUploadChoice(job) {
-  closeDetails();
-  job.button.classList.add("selected");
   const form = element("form", "", "");
   const save = element("button", "save", "Open upload folder");
   const sent = element("button", "second", "Mark as sent");
@@ -72,7 +71,7 @@ export function showUploadChoice(job) {
     message.textContent = `The documents are ticked. Status: ${STATUS[updated.status]} since ${formatDate(updated.since)}.`;
   });
   details.replaceChildren(form);
-  details.hidden = false;
+  unfold(job);
   details.scrollTop = 0;
   save.focus();
 }
