@@ -1,0 +1,12 @@
+{
+  "name": "applicanvas-frontend",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc",
+    "watch": "tsc --watch --preserveWatchOutput"
+  },
+  "devDependencies": {
+    "typescript": "^7.1.2"
+  }
+}

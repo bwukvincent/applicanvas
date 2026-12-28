@@ -11,3 +11,5 @@ sample_data/**/*.pdf
 data-folder.txt
 # Working notes with my reasons, private like CLAUDE.md
 DECISIONS.md
+# Only needed to change the browser code
+node_modules/
