@@ -10,8 +10,11 @@ version was the newest and which one I had sent. All companies and people in the
 
 ## What it does
 
-- **Whiteboard:** every company is a frame, its jobs are cards inside. Drag frames wherever you like, zoom and pan. Frames
+- **Whiteboard:** every company is a frame, its jobs are cards inside. Rename a company on the board, give two the same name
+  to put them together, or drag a card onto another company. Drag frames wherever you like, zoom and pan. Frames
   you have never moved arrange themselves.
+- **Easy start:** choose the folder with your applications. The app recognizes cover letters and resumes by their name and
+  text and puts jobs at the same company together, you check the result, and it puts copies on the board.
 - **Areas:** draw colored fields such as "Send this week". Companies on an area move along with it.
 - **Status with history:** idea, ready to send, sent, interview, offer, rejected or paused. Every change keeps its date, with
   undo and redo.
@@ -93,6 +96,7 @@ The program is the Python package `src/applicanvas/`. Around it are only the fil
 | `database.py` | all SQL |
 | `schema.sql`, `migrations/` | the tables and every later change to them, applied at the start |
 | `facts.py` | what a job consists of, one set of rules for the form, the server and language models |
+| `guess_pdf_kind.py`, `recognize.py` | tell cover letters and resumes apart, by file name, then by text |
 | `files.py`, `preview.py`, `mac.py` | store PDFs, draw their first page, open Finder |
 | `static/` | the board: everything the browser loads |
 | `mcp_server.py`, `connect_claude.py` | the connection to Claude through MCP, the Model Context Protocol |
@@ -102,6 +106,7 @@ The program is the Python package `src/applicanvas/`. Around it are only the fil
 | --- | --- |
 | `pyproject.toml` | name, version and the packages it needs |
 | `start.command` | installs and starts everything with a double-click |
+| `tests/` | checks for the program: `PYTHONPATH=src .venv/bin/python -m unittest discover tests` |
 | `sample_data/`, `docs/` | invented jobs, pictures for this page |
 
 Some decisions and their reasons:

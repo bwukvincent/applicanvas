@@ -101,14 +101,14 @@ function build() {
   for (const company of companies) {
     company.button = element("section", "frame", "");
     const name = element("button", "name", company.name);
-    name.dataset.tip = "Drag to move, click for details";
+    name.dataset.tip = "Drag to move, click to rename";
     name.addEventListener("click", () => showDetails(company));
     company.button.append(name);
     for (const job of jobs.filter(j => j.company_id === company.id)) {
       job.button = element("button", `job ${job.status}`, "");
       job.button.append(element("b", "", job.title), element("span", "", shortStatus(job)));
       job.button.addEventListener("click", () => showDetails(job));
-      makeDraggable(job.button, job.button, () => startCarrying(job.button, () => trashJob(job)));
+      makeDraggable(job.button, job.button, () => startCarryingJob(job));
       acceptFiles(job.button, files => showUpload(job, files));
       company.button.append(job.button);
     }
@@ -149,7 +149,7 @@ function startMovingCompany(company) {
 /**
  * Lets you drag a node by its handle. start() runs when you press the mouse and returns what this drag does:
  * move(dx, dy) in board units, undo(), save() and, if it may end in the trash, trash(). Without save() everything
- * goes back to its place. A short click still opens what is under the mouse.
+ * goes back to its place, and drop() decides what happens. A short click still opens what is under the mouse.
  */
 function makeDraggable(handle, node, start) {
   let dragged = false;
@@ -194,6 +194,7 @@ function makeDraggable(handle, node, start) {
         drag.undo();    // first back to the old place, so that it is there again after a restore
         place();
         if (intoTrash) await drag.trash();
+        else await drag.drop?.();
         return;
       }
       try {
@@ -221,7 +222,7 @@ function showTrashTarget(visible, e) {
   trashButton.classList.toggle("over", visible && isOver(trashButton, e));
 }
 
-/** Cards and documents stay where they are, a copy follows the mouse. The trash is the only place to drop it. */
+/** Cards and documents stay where they are, a copy follows the mouse. */
 function startCarrying(node, trash) {
   const box = node.getBoundingClientRect();
   let copy = null;
@@ -239,6 +240,38 @@ function startCarrying(node, trash) {
     },
     undo() { copy?.remove(); },
     trash,
+  };
+}
+
+/** A card can also be dropped onto another company, then the job belongs there. */
+function startCarryingJob(job) {
+  const carrying = startCarrying(job.button, () => trashJob(job));
+  let target;
+  return {
+    ...carrying,
+    move(dx, dy, e) {
+      carrying.move(dx, dy, e);
+      const frame = document.elementFromPoint(e.clientX, e.clientY)?.closest(".frame");    // what you see on top counts
+      target?.button.classList.remove("drop");
+      target = companies.find(c => c.button === frame && c.id !== job.company_id);
+      target?.button.classList.add("drop");
+    },
+    undo() {
+      carrying.undo();
+      target?.button.classList.remove("drop");
+    },
+    drop: async () => {
+      if (!target) return;
+      try {
+        await request(`/api/jobs/${job.id}/company`, "PUT", { name: target.name });
+      } catch {
+        message.textContent = "The job was not moved. Is the server still running?";
+        return;
+      }
+      closeDetails();
+      await load();
+      message.textContent = `“${job.title}” now belongs to ${target.name}.`;
+    },
   };
 }
 
@@ -367,7 +400,7 @@ function showDetails(entry) {
     );
   }
   if (companies.includes(entry)) {
-    details.append(element("h2", "", entry.name), element("p", "", entry.note ?? ""));
+    details.append(element("h2", "", entry.name), element("p", "", entry.note ?? ""), nameForm(entry));
   } else {
     details.append(
       element("h2", "", entry.title),
@@ -418,6 +451,34 @@ function showDetails(entry) {
   details.hidden = false;
 }
 
+/** Renames a company. The name of another company puts both together. */
+function nameForm(company) {
+  const form = element("form", "", "");
+  const save = element("button", "save", "Save name");
+  const twin = name => companies.find(c => c !== company && c.name.toLowerCase() === name.toLowerCase());
+  form.append(
+    ...companyFields(company.name, name => twin(name) ? `“${twin(name).name}” is already on your board. All jobs will be in its frame.` : ""),
+    save,
+    element("p", "help", "Two frames for the same company? Give both the same name. To move a single job, drag its card onto the other company."),
+  );
+  form.addEventListener("submit", async e => {
+    e.preventDefault();
+    save.disabled = true;
+    let id;
+    try {
+      ({ id } = await request(`/api/companies/${company.id}/name`, "PUT", { name: form.elements.company.value }));
+    } catch {
+      save.disabled = false;
+      message.textContent = "The name was not saved. Is the server still running?";
+      return;
+    }
+    message.textContent = "";
+    await load();
+    showDetails(companies.find(c => c.id === id));
+  });
+  return form;
+}
+
 /* ---------- Adding and editing a job ---------- */
 
 // Every field of the form: name in the database, label, type
@@ -452,8 +513,11 @@ function factField([name, label, type], job) {
   return field(label, input);
 }
 
+const newCompanyHint = name => companies.some(c => c.name.toLowerCase() === name.toLowerCase())
+  ? "" : `“${name}” is new and will be added to your companies.`;
+
 /** The company field. The browser suggests known companies while you type, any other name is allowed too. */
-function companyFields(name = "") {
+function companyFields(name = "", explain = newCompanyHint) {
   const known = document.createElement("datalist");
   known.id = "companies";
   known.append(...companies.map(c => new Option(c.name, c.name)));
@@ -463,8 +527,7 @@ function companyFields(name = "") {
   hint.setAttribute("role", "status");
   input.addEventListener("input", () => {
     const typed = input.value.trim();
-    const isKnown = companies.some(c => c.name.toLowerCase() === typed.toLowerCase());
-    hint.textContent = typed && !isKnown ? `“${typed}” is new and will be added to your companies.` : "";
+    hint.textContent = typed && explain(typed);
   });
   input.value = name;
   input.dispatchEvent(new Event("input"));    // shows the hint for a name that is already filled in
@@ -490,7 +553,8 @@ function showJobForm(job, suggestion) {
 
   form.append(cancel, element("h2", "", job ? "Edit job" : suggestion ? "Check suggestion" : "Add job"));
   if (suggestion) form.append(element("p", "", "A language model filled this in and can be wrong. Compare it with the posting."));
-  if (!job) form.append(...companyFields(suggestion?.company), statusField());
+  form.append(...companyFields(job?.company ?? suggestion?.company));
+  if (!job) form.append(statusField());
   form.append(...FACTS.map(fact => factField(fact, job ?? suggestion)), save);
 
   form.addEventListener("submit", async e => {
@@ -651,11 +715,16 @@ function uploadArea(onFiles) {
   return area;
 }
 
-/** A guess from the file name, in English and German. You can change it before saving. */
-function guessKind(name) {
-  if (/cover|letter|anschreiben|motivation/i.test(name)) return "cover_letter";
-  if (/resume|lebenslauf|(^|[^a-z])cv([^a-z]|$)/i.test(name)) return "resume";
-  return "certificate";
+/** Asks the server what a PDF is. kind is null if it does not know, for example with a scan. You always have the last word.
+    With the name of its folder, a cover letter also tells the company and the job. */
+async function recognize(file, folder) {
+  const query = new URLSearchParams({ name: file.name, ...(folder && { folder }) });
+  try {
+    const found = await request(`/api/recognize?${query}`, "POST", file);
+    return { ...found, kind: found.kind === "unknown" ? null : found.kind };
+  } catch {
+    return { kind: null };    // too large or not a real PDF. Saving it will say so
+  }
 }
 
 function onlyPdfs(files) {
@@ -665,9 +734,10 @@ function onlyPdfs(files) {
 }
 
 /** Asks what each file is, then sends them one after the other. */
-function showUpload(job, files) {
+async function showUpload(job, files) {
   const pdfs = onlyPdfs(files);
   if (!pdfs.length) return;
+  const found = await Promise.all(pdfs.map(file => recognize(file)));
 
   closeDetails();
   job.button.classList.add("selected");
@@ -675,10 +745,10 @@ function showUpload(job, files) {
   const save = element("button", "save", pdfs.length === 1 ? "Save document" : `Save ${pdfs.length} documents`);
   const cancel = iconButton("close", "x-lg", "Cancel", () => showDetails(job));
   form.append(cancel, element("h2", "", `Add to “${job.title}”`));
-  const rows = pdfs.map(file => {
+  const rows = pdfs.map((file, i) => {
     const select = document.createElement("select");
     for (const [value, text] of Object.entries(KIND)) select.add(new Option(text, value));
-    select.value = guessKind(file.name);
+    select.value = found[i].kind ?? "certificate";
     const row = field(file.name, select);
     form.append(row);
     return { file, select, row };
@@ -1093,4 +1163,8 @@ document.getElementById("rearrange").addEventListener("click", async () => {
 addEventListener("keydown", e => { if (e.key === "Escape") closeDetails(); });
 
 // The height of a frame depends on the font, so arrange once more when it has arrived
-load().then(() => document.fonts.ready).then(() => { place(); showAll(); }).catch(() => { message.textContent = "The data could not be loaded."; });
+load().then(() => document.fonts.ready).then(() => {
+  place();
+  showAll();
+  if (!jobs.length && !suggestions.length && !trash.jobs.length) showWelcome();    // an area alone is not a start yet
+}).catch(() => { message.textContent = "The data could not be loaded."; });

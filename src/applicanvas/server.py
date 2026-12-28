@@ -16,6 +16,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 from pypdfium2 import PdfiumError
+from starlette.concurrency import run_in_threadpool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from applicanvas.database import (
@@ -30,6 +31,7 @@ from applicanvas.database import (
     all_shared_documents,
     all_suggestions,
     any_path_of,
+    change_company,
     connect,
     delete_area_for_good,
     delete_document_for_good,
@@ -50,6 +52,7 @@ from applicanvas.database import (
     prepare,
     record_sent,
     redo_status,
+    rename_company,
     restore_area,
     restore_document,
     restore_job,
@@ -70,7 +73,8 @@ from applicanvas.facts import JobFacts
 from applicanvas.files import fill_upload_folder, new_job_folder, save_pdf
 from applicanvas.folder import data_folder
 from applicanvas.mac import open_in_finder
-from applicanvas.preview import first_page
+from applicanvas.preview import beginning, first_page
+from applicanvas.recognize import kind_of, split_folder_name
 
 FOLDER = data_folder()
 MAX_PDF_BYTES = 25 * 1024 * 1024
@@ -120,6 +124,15 @@ class UploadChoice(BaseModel):
     """The IDs of the documents you want to upload."""
     documents: list[int]
     shared_documents: list[int]
+
+
+class CompanyName(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+    name: str = Field(min_length=1)
+
+
+class EditedJob(JobFacts):
+    company: str = Field(min_length=1)
 
 
 class NewJob(JobFacts):
@@ -179,9 +192,18 @@ def dismiss_suggestion(suggestion_id: int):
 
 
 @app.put("/api/jobs/{job_id}", status_code=204)
-def edit_job(job_id: int, facts: JobFacts):
+def edit_job(job_id: int, edited: EditedJob):
     with closing(connect(FOLDER)) as db, db:
-        if not update_job(db, job_id, facts.model_dump(mode="json")):
+        if not change_company(db, job_id, edited.company):
+            raise HTTPException(404, "This job does not exist.")
+        update_job(db, job_id, edited.model_dump(mode="json"))
+
+
+@app.put("/api/jobs/{job_id}/company", status_code=204)
+def move_job(job_id: int, company: CompanyName):
+    """The card was dropped onto another company."""
+    with closing(connect(FOLDER)) as db, db:
+        if not change_company(db, job_id, company.name):
             raise HTTPException(404, "This job does not exist.")
 
 
@@ -190,6 +212,16 @@ def move_to_trash(job_id: int):
     with closing(connect(FOLDER)) as db, db:
         if not trash_job(db, job_id, date.today().isoformat()):
             raise HTTPException(404, "This job does not exist.")
+
+
+@app.put("/api/companies/{company_id}/name")
+def update_company_name(company_id: int, company: CompanyName):
+    """With the name of another company, both become one. The answer is the ID of the company that has the jobs now."""
+    with closing(connect(FOLDER)) as db, db:
+        new_id = rename_company(db, company_id, company.name)
+        if new_id is None:
+            raise HTTPException(404, "This company does not exist.")
+    return {"id": new_id}
 
 
 @app.delete("/api/companies/{company_id}", status_code=204)
@@ -286,6 +318,21 @@ def send_pdf(document):
         content_disposition_type="inline",       # show it instead of downloading it
         headers={"Cache-Control": "no-cache"},    # always check for a newer version, you may have edited the file
     )
+
+
+@app.post("/api/recognize")
+async def recognize(name: str, request: Request, folder: str | None = None):
+    """Says what a PDF is, before it is saved. "unknown" means that the person has to decide.
+
+    A cover letter also tells which part of the folder name is the company and which is the job.
+    """
+    data = await read_pdf(request)
+    kind = await run_in_threadpool(kind_of, name, lambda: beginning(data))    # other requests do not have to wait
+    found = None
+    if folder and kind == "cover_letter":
+        found = split_folder_name(folder, await run_in_threadpool(beginning, data), name)
+    company, job = found or (None, None)
+    return {"kind": kind, "company": company, "job": job}
 
 
 @app.post("/api/jobs/{job_id}/documents", status_code=201)
@@ -492,8 +539,17 @@ def reset_positions():
         forget_positions(db)
 
 
+class FreshFiles(StaticFiles):
+    """Without this header browsers guess how long a file stays valid, and show the old board after an update."""
+
+    def file_response(self, *args, **kwargs):
+        response = super().file_response(*args, **kwargs)
+        response.headers["Cache-Control"] = "no-cache"    # keep it, but ask every time whether it has changed
+        return response
+
+
 # The board itself. Comes last so that the addresses above take priority.
-app.mount("/", StaticFiles(directory=Path(__file__).parent / "static", html=True))
+app.mount("/", FreshFiles(directory=Path(__file__).parent / "static", html=True))
 
 
 def main():

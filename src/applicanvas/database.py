@@ -42,6 +42,40 @@ def find_or_add_company(db, name):
     return company["id"] if company else add_company(db, name, None)
 
 
+def rename_company(db, company_id, name):
+    """If another company already has this name, both become one. Returns the ID that counts from now on, None if there is no such company."""
+    if db.execute("SELECT 1 FROM company WHERE id = ?", (company_id,)).fetchone() is None:
+        return None
+    twin = db.execute("SELECT id FROM company WHERE name = ? COLLATE NOCASE AND id != ?", (name, company_id)).fetchone()
+    if twin is None:
+        db.execute("UPDATE company SET name = ? WHERE id = ?", (name, company_id))
+        return company_id
+    db.execute("UPDATE job SET company_id = ? WHERE company_id = ?", (twin["id"], company_id))    # also the ones in the trash
+    drop_empty_company(db, company_id, twin["id"])
+    return twin["id"]
+
+
+def change_company(db, job_id, name):
+    """Moves one job to the company with this name. Returns False if there is no such job on the map."""
+    job = db.execute("SELECT company_id FROM job WHERE id = ? AND deleted_on IS NULL", (job_id,)).fetchone()
+    if job is None:
+        return False
+    company_id = find_or_add_company(db, name)
+    db.execute("UPDATE job SET company_id = ? WHERE id = ?", (company_id, job_id))
+    drop_empty_company(db, job["company_id"], company_id)
+    return True
+
+
+def drop_empty_company(db, company_id, successor_id):
+    """Deletes the company if its last job has moved to the successor. Its note moves along, so nothing you wrote is lost."""
+    if db.execute("SELECT 1 FROM job WHERE company_id = ?", (company_id,)).fetchone():
+        return
+    note = db.execute("SELECT note FROM company WHERE id = ?", (company_id,)).fetchone()["note"]
+    if note:
+        db.execute("UPDATE company SET note = COALESCE(note || char(10), '') || ? WHERE id = ?", (note, successor_id))
+    db.execute("DELETE FROM company WHERE id = ?", (company_id,))
+
+
 def add_job(db, company_id, facts, status, since):
     """Adds the job and its first status. Without a status it would be missing on the map.
 
