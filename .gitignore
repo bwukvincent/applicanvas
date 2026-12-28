@@ -9,3 +9,5 @@ CLAUDE.md
 sample_data/**/*.pdf
 # Where your own applications are, read by start.command
 data-folder.txt
+# Working notes with my reasons, private like CLAUDE.md
+DECISIONS.md

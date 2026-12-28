@@ -104,7 +104,7 @@ The program is the Python package `src/applicanvas/`. Around it are only the fil
 | `sorting.py` | suggests which PDF belongs to which job |
 | `files.py`, `preview.py`, `mac.py` | store PDFs, draw their first page, open Finder |
 | `refresh.py`, `originals.py` | compare the board with the folder, put copied originals into the trash |
-| `static/` | the board: everything the browser loads |
+| `static/` | the board: everything the browser loads. `static/js/` has one file per task, `main.js` starts it |
 | `mcp_server.py`, `connect_claude.py` | the connection to Claude through MCP, the Model Context Protocol |
 | `seed.py`, `check.py`, `folder.py` | add sample jobs, find missing files, know where the data lies |
 

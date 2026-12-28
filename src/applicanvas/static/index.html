@@ -6,6 +6,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="style.css">
+  <!-- blocking: draws nothing before the design is chosen, so the page does not flash white in the dark -->
+  <script type="module" src="js/main.js" blocking="render"></script>
 </head>
 <body>
   <div id="map"><div id="world"></div></div>
@@ -32,8 +34,5 @@
   <div id="tip" role="tooltip" hidden></div>
   <div id="menu" role="menu" hidden></div>
   <main id="welcome" hidden></main>
-  <!-- First, because map.js decides at once whether to show the welcome -->
-  <script src="welcome.js"></script>
-  <script src="map.js"></script>
 </body>
 </html>
