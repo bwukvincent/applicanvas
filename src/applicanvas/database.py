@@ -322,6 +322,10 @@ def add_shared_document(db, path, added_on):
     return db.execute("INSERT INTO shared_document (path, added_on) VALUES (?, ?)", (path, added_on)).lastrowid
 
 
+def set_shared_document_path(db, document_id, path):
+    db.execute("UPDATE shared_document SET path = ? WHERE id = ?", (path, document_id))
+
+
 def all_shared_documents(db):
     return db.execute("SELECT * FROM shared_document ORDER BY added_on DESC, id DESC").fetchall()
 

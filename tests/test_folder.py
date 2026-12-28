@@ -1,0 +1,141 @@
+"""Checks everything that touches your files: sorted folders, refreshing the board, and which originals may go to the trash.
+
+Usage: PYTHONPATH=src .venv/bin/python -m unittest discover tests
+"""
+import tempfile
+import unittest
+from pathlib import Path
+from unicodedata import normalize
+from unittest.mock import patch
+
+from applicanvas import originals
+from applicanvas.database import add_company, add_document, add_job, connect, documents_of, prepare, trash_document
+from applicanvas.files import clean, fill_upload_folder, new_job_folder, rename_pdf
+from applicanvas.originals import find_copied, put_into_trash
+from applicanvas.refresh import FolderEmpty, refresh
+
+TODAY = "2026-12-28"
+
+
+class FolderTest(unittest.TestCase):
+    def setUp(self):
+        place = tempfile.TemporaryDirectory()
+        self.addCleanup(place.cleanup)
+        self.root = Path(place.name).resolve()
+        self.data = self.root / "data"
+        self.data.mkdir()
+
+    def write(self, path, content):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"%PDF-" + content)
+        return path
+
+
+class JobFolderTest(FolderTest):
+    def test_names_stay_readable(self):
+        folder = new_job_folder(self.data, "R&D / Heron", "Data: AI")
+        self.assertEqual(folder.relative_to(self.data).as_posix(), "applications/R&D - Heron/Data- AI")
+        self.assertEqual(new_job_folder(self.data, "R&D / Heron", "Data: AI").name, "Data- AI 2")
+
+    def test_names_cannot_leave_the_folder(self):
+        for company, title in (("..", ".."), ("../..", "/etc"), ("", "")):
+            with self.subTest(company):
+                folder = new_job_folder(self.data, company, title).resolve()
+                self.assertEqual(folder.parents[1], self.data / "applications")
+
+
+class FileNameTest(FolderTest):
+    def test_only_simple_characters(self):
+        for name, expected in {
+            "Notenübersicht": "Notenuebersicht", "Zeugnis Größe ÄÖÜ": "Zeugnis Groesse AeOeUe", "Résumé Łukasz": "Resume Lukasz",
+            "a/b:c": "a_b_c", "履歴書": "",
+        }.items():
+            for form in ("NFC", "NFD"):    # one character, or the letter and its dots, as a Mac may store it
+                with self.subTest(name, form=form):
+                    self.assertEqual(clean(normalize(form, name)), expected)
+
+    def test_old_names_are_converted_for_the_upload(self):
+        original = self.write(self.data / "shared-documents" / "Notenübersicht.pdf", b"1")
+        fill_upload_folder(self.data / "upload", [original])
+        self.assertEqual([file.name for file in (self.data / "upload").iterdir()], ["Notenuebersicht.pdf"])
+        self.assertTrue(original.exists())
+
+    def test_rename_never_replaces_a_file(self):
+        old = self.write(self.data / "old.pdf", b"mine")
+        other = self.write(self.data / "Zertifikat.pdf", b"other")
+        new = rename_pdf(old, "Zertifikat.pdf")
+        self.assertEqual((new.name, new.read_bytes(), other.read_bytes()), ("Zertifikat-2.pdf", b"%PDF-mine", b"%PDF-other"))
+        self.assertFalse(old.exists())
+        self.assertEqual(rename_pdf(new, "Zertifikat-2"), new)
+
+
+class RefreshTest(FolderTest):
+    def setUp(self):
+        super().setUp()
+        self.db = connect(self.data)
+        self.addCleanup(self.db.close)
+        prepare(self.db)
+        self.job = add_job(self.db, add_company(self.db, "Heron", None), {"title": "Data"}, "idea", TODAY)
+        for name in ("Cover letter.pdf", "CV.pdf"):
+            self.write(self.data / "heron" / name, name.encode())
+            add_document(self.db, self.job, "resume", f"heron/{name}", TODAY)
+
+    def paths(self):
+        return {document["path"] for document in documents_of(self.db, self.job)}
+
+    def test_nothing_changed(self):
+        self.assertEqual(refresh(self.db, self.data, TODAY), {"added": [], "removed": [], "unclear": []})
+
+    def test_deleted_and_new_files(self):
+        (self.data / "heron" / "CV.pdf").unlink()
+        self.write(self.data / "heron" / "Resume 2027.pdf", b"new")
+        self.write(self.data / "heron" / "scan.pdf", b"?")
+        found = refresh(self.db, self.data, TODAY)
+        self.assertEqual(found, {"added": ["heron/Resume 2027.pdf"], "removed": ["heron/CV.pdf"], "unclear": ["heron/scan.pdf"]})
+        self.assertEqual(self.paths(), {"heron/Cover letter.pdf", "heron/Resume 2027.pdf"})
+
+    def test_deleted_in_the_app_stays_deleted(self):
+        trash_document(self.db, documents_of(self.db, self.job)[0]["id"], TODAY)
+        before = self.paths()
+        refresh(self.db, self.data, TODAY)
+        self.assertEqual(self.paths(), before)
+
+    def test_missing_folder_changes_nothing(self):
+        (self.data / "heron").rename(self.root / "elsewhere")
+        with self.assertRaises(FolderEmpty):
+            refresh(self.db, self.data, TODAY)
+        self.assertEqual(len(self.paths()), 2)
+
+
+class OriginalsTest(FolderTest):
+    def setUp(self):
+        super().setUp()
+        self.saved = [self.write(self.data / "copy.pdf", b"same")]
+        (self.data / "applications.db").touch()
+        self.mine = self.root / "mine"
+        self.same = self.write(self.mine / "sub" / "letter.pdf", b"same")
+        self.other = self.write(self.mine / "other.pdf", b"other")
+
+    def test_only_identical_copies_are_found(self):
+        self.assertEqual(find_copied(self.mine, self.data, self.saved), ([self.same], [self.other]))
+
+    def test_data_folders_are_never_touched(self):
+        board = self.write(self.mine / "old-board" / "heron" / "letter.pdf", b"same")
+        (self.mine / "old-board" / "applications.db").touch()
+        self.assertEqual(find_copied(self.mine, self.data, self.saved)[0], [self.same])
+        self.assertEqual(find_copied(board.parent, self.data, self.saved), ([], []))
+        self.assertEqual(find_copied(self.data, self.data, self.saved), ([], []))
+        self.assertNotIn(self.saved[0], find_copied(self.root, self.data, self.saved)[0])
+
+    def test_changed_files_stay(self):
+        with patch.object(originals, "send2trash") as trash:
+            self.write(self.same, b"changed since the search")
+            self.assertEqual(put_into_trash([self.same], self.saved), 0)
+            trash.assert_not_called()
+            self.write(self.same, b"same")
+            self.assertEqual(put_into_trash([self.same], self.saved), 1)
+            trash.assert_called_once_with(self.same)
+
+
+if __name__ == "__main__":
+    unittest.main()

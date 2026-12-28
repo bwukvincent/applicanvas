@@ -56,6 +56,7 @@ from applicanvas.database import (
     restore_area,
     restore_document,
     restore_job,
+    set_shared_document_path,
     shared_document_by_id,
     shared_documents_of,
     trash_area,
@@ -70,11 +71,14 @@ from applicanvas.database import (
     update_job,
 )
 from applicanvas.facts import JobFacts
-from applicanvas.files import fill_upload_folder, new_job_folder, save_pdf
+from applicanvas.files import fill_upload_folder, new_job_folder, rename_pdf, save_pdf
 from applicanvas.folder import data_folder
-from applicanvas.mac import open_in_finder
+from applicanvas.mac import can_choose_folder, choose_folder, open_in_finder
+from applicanvas.originals import find_copied, put_into_trash
 from applicanvas.preview import beginning, first_page
-from applicanvas.recognize import kind_of, split_folder_name
+from applicanvas.recognize import kind_of, read_letter, split_folder_name
+from applicanvas.refresh import FolderEmpty, refresh
+from applicanvas.sorting import sort_files
 
 FOLDER = data_folder()
 MAX_PDF_BYTES = 25 * 1024 * 1024
@@ -324,15 +328,91 @@ def send_pdf(document):
 async def recognize(name: str, request: Request, folder: str | None = None):
     """Says what a PDF is, before it is saved. "unknown" means that the person has to decide.
 
-    A cover letter also tells which part of the folder name is the company and which is the job.
+    With a folder, a cover letter also tells its company and job: what the letter says itself, and how the name of the
+    folder splits into both.
     """
     data = await read_pdf(request)
     kind = await run_in_threadpool(kind_of, name, lambda: beginning(data))    # other requests do not have to wait
-    found = None
+    found = {"kind": kind, "letter": None, "folder_names": None}
     if folder and kind == "cover_letter":
-        found = split_folder_name(folder, await run_in_threadpool(beginning, data), name)
-    company, job = found or (None, None)
-    return {"kind": kind, "company": company, "job": job}
+        text = await run_in_threadpool(beginning, data)
+        found |= {"letter": read_letter(text), "folder_names": split_folder_name(folder, text, name)}
+    return found
+
+
+class FoundFile(BaseModel):
+    folder: str    # the first subfolder, "" for a loose file
+    name: str
+    kind: str
+    letter: tuple[str | None, str | None, str | None] | None = None
+    folder_names: tuple[str, str] | None = None
+
+
+@app.post("/api/sort")
+def sort(files: list[FoundFile]):
+    """Suggests which file belongs to which job. Nothing is saved, the person checks it first."""
+    return sort_files([file.model_dump() for file in files])
+
+
+class FolderRequest(BaseModel):    # as JSON, because other websites cannot send that here without asking the browser first
+    model_config = ConfigDict(extra="forbid")
+
+
+@app.get("/api/folder")
+def data_folder_name():
+    """Which folder is open. The board shows it, because a test board looks just like the real one."""
+    folder = FOLDER.resolve()
+    return {"name": folder.name, "path": str(folder)}
+
+
+@app.post("/api/refresh")
+def refresh_from_folder(_: FolderRequest):
+    """Compares the board with the folder, after you deleted or added PDFs in Finder."""
+    with closing(connect(FOLDER)) as db, db:
+        try:
+            return refresh(db, FOLDER, date.today().isoformat())
+        except FolderEmpty:
+            raise HTTPException(409, "All files are gone. Is the folder still in its place?")
+
+
+@app.get("/api/originals")
+def originals_possible():
+    return {"possible": can_choose_folder()}
+
+
+@app.post("/api/sorted-folder")
+def open_sorted_folder(_: FolderRequest):
+    folder = FOLDER / "applications"
+    if not folder.is_dir():
+        raise HTTPException(404, "There is no sorted folder yet.")
+    return {"folder": str(folder.resolve()), "opened": open_in_finder(folder)}
+
+
+originals = []    # what the last search found. Only these files can go to the trash, the browser never names a path
+
+
+@app.post("/api/originals/find")
+def find_originals(_: FolderRequest):
+    """Lets you choose the folder and finds the PDFs in it that the app has an identical copy of."""
+    folder = choose_folder("Which folder did you add to Applicanvas?")
+    if folder is None:
+        return {"folder": None}
+    copied, others = find_copied(folder, FOLDER, saved_paths())
+    originals[:] = copied
+    return {"folder": folder.name, "copied": [path.name for path in copied], "others": [path.name for path in others]}
+
+
+@app.post("/api/originals/trash")
+def trash_originals(_: FolderRequest):
+    """Puts the found originals into the trash of the computer, where you can get them back."""
+    todo, originals[:] = originals[:], []
+    return {"moved": put_into_trash(todo, saved_paths())}
+
+
+def saved_paths():
+    with closing(connect(FOLDER)) as db:
+        documents = [document for job in all_jobs(db) for document in documents_of(db, job["id"])]
+        return [FOLDER / document["path"] for document in [*documents, *all_shared_documents(db)]]
 
 
 @app.post("/api/jobs/{job_id}/documents", status_code=201)
@@ -399,6 +479,26 @@ async def upload_shared_document(name: str, request: Request):
     path = save_pdf(folder, name, data).relative_to(FOLDER).as_posix()
     with closing(connect(FOLDER)) as db, db:
         return {"id": add_shared_document(db, path, date.today().isoformat())}
+
+
+class FileName(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+    name: str = Field(min_length=1)
+
+
+@app.put("/api/shared-documents/{document_id}/name")
+def rename_shared_document(document_id: int, new: FileName):
+    """Renames the file itself, so every later upload uses the new name too. The ticks at the jobs stay."""
+    with closing(connect(FOLDER)) as db:
+        old_path = file_of(shared_document_by_id(db, document_id))
+        path = rename_pdf(old_path, new.name)
+        try:
+            with db:
+                set_shared_document_path(db, document_id, path.relative_to(FOLDER).as_posix())
+        except sqlite3.Error:
+            path.rename(old_path)    # otherwise the board would look for a file that has another name
+            raise
+    return {"path": path.relative_to(FOLDER).as_posix()}
 
 
 @app.get("/shared-documents/{document_id}")

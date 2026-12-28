@@ -80,16 +80,21 @@ function element(tag, className, text) {
   return node;
 }
 
+/** A symbol from icons.svg. */
+function symbol(name) {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.append(document.createElementNS("http://www.w3.org/2000/svg", "use"));
+  svg.firstChild.setAttribute("href", `icons.svg#${name}`);
+  return svg;
+}
+
 /** A button that only shows a symbol from icons.svg. The tooltip says what it does, also to screen readers. */
 function iconButton(className, icon, tip, onClick) {
   const button = element("button", `icon-button ${className}`, "");
   button.type = "button";    // otherwise it would submit the form it is in
   button.dataset.tip = tip;
   button.setAttribute("aria-label", tip);
-  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-  svg.append(document.createElementNS("http://www.w3.org/2000/svg", "use"));
-  svg.firstChild.setAttribute("href", `icons.svg#${icon}`);
-  button.append(svg);
+  button.append(symbol(icon));
   button.addEventListener("click", onClick);
   return button;
 }
@@ -654,6 +659,13 @@ function addCheckbox(row, text, tip, checked, save) {
   return row;
 }
 
+/** Marks the version to send, wherever several versions of a document stand next to each other. */
+function newestBadge() {
+  const badge = element("b", "newest", "Newest");
+  badge.prepend(symbol("star-fill"));
+  return badge;
+}
+
 /** A document with its first page. The newest version is large, older ones are small below it. */
 function documentCard(job, doc, index, count) {
   const row = fileRow(doc, "/documents");
@@ -668,7 +680,8 @@ function documentCard(job, doc, index, count) {
   if (count > 1) {
     // The oldest version is A, so a letter never changes when a newer version is added
     const letter = String.fromCharCode(65 + count - 1 - index);
-    row.prepend(element("strong", "", index === 0 ? `Version ${letter}, newest` : `Version ${letter}`));
+    row.prepend(element("strong", "", `Version ${letter}`));
+    if (index === 0) row.prepend(newestBadge());
   }
   addCheckbox(row, "Sent", "This version went to the company", Boolean(doc.sent), async sent => {
     await request(`/api/documents/${doc.id}/sent`, "PUT", { sent });
@@ -723,8 +736,35 @@ async function recognize(file, folder) {
     const found = await request(`/api/recognize?${query}`, "POST", file);
     return { ...found, kind: found.kind === "unknown" ? null : found.kind };
   } catch {
-    return { kind: null };    // too large or not a real PDF. Saving it will say so
+    return { kind: null, letter: null, folder_names: null };    // too large or not a real PDF. Saving it will say so
   }
+}
+
+/** Takes over what you changed in Finder. Only on request, so nothing disappears from the board on its own. */
+async function refreshFromFolder() {
+  message.textContent = "Comparing with the folder …";
+  try {
+    const { added, removed, unclear } = await request("/api/refresh", "POST", {});
+    closeDetails();
+    await load();
+    const parts = [];
+    if (added.length) parts.push(`${added.length} added`);
+    if (removed.length) parts.push(`${removed.length} moved to the trash, because the file is gone`);
+    if (unclear.length) parts.push(`${unclear.length} not recognized, please drop ${unclear.length === 1 ? "it" : "them"} onto the card (${unclear.map(path => path.split("/").pop()).join(", ")})`);
+    message.textContent = parts.length ? `Refreshed: ${parts.join("; ")}.` : "The board matches the folder.";
+  } catch (error) {
+    message.textContent = error.message.endsWith("409")
+      ? "All files are gone at once, so nothing was changed. Is the folder still in its place?"
+      : "The board was not refreshed. Is the server still running?";
+  }
+}
+
+async function showFolderName() {
+  const { name, path } = await request("/api/folder");
+  const label = document.getElementById("folder-name");
+  label.textContent = name;
+  label.title = path;
+  document.title = `${name} – Applicanvas`;
 }
 
 function onlyPdfs(files) {
@@ -792,6 +832,7 @@ function showUploadChoice(job) {
   const sent = element("button", "second", "Mark as sent");
   sent.type = "button";
   sent.dataset.tip = "After the upload: ticks these documents and sets the status to Sent, with today's date";
+  const newest = Object.keys(KIND).map(kind => job.documents.find(doc => doc.kind === kind));    // the newest come first
   const choice = (title, documents, name, isChosen) => documents.length ? [
     element("h3", "", title),
     ...documents.map(doc => {
@@ -799,10 +840,10 @@ function showUploadChoice(job) {
       const box = Object.assign(document.createElement("input"), { type: "checkbox", name, value: doc.id, checked: isChosen(doc) });
       const date = doc.added_on ? `Added ${formatDate(doc.added_on)}` : "Date unknown";
       label.append(box, element("strong", "", fileName(doc)), element("span", "", date));
+      if (newest.includes(doc) && documents.filter(other => other.kind === doc.kind).length > 1) label.append(newestBadge());
       return label;
     }),
   ] : [];
-  const newest = Object.keys(KIND).map(kind => job.documents.find(doc => doc.kind === kind));    // the newest come first
   form.append(
     iconButton("close", "x-lg", "Cancel", () => showDetails(job)),
     element("h2", "", `Upload for “${job.title}”`),
@@ -870,12 +911,33 @@ function showSharedDocuments() {
       const count = jobs.filter(job => job.shared_documents.includes(doc.id)).length;
       const row = fileRow(doc, "/shared-documents");
       row.append(element("em", "", `${count} ${count === 1 ? "job" : "jobs"}`));
+      row.append(iconButton("", "pencil", "Rename", () => showRename(row, doc)));
       return row;
     }),
     uploadArea(uploadShared),
   );
   details.hidden = false;
   details.scrollTop = 0;
+}
+
+/** Renames the file itself, so the next upload uses the new name too. */
+function showRename(row, doc) {
+  const form = element("form", "document", "");
+  const input = Object.assign(document.createElement("input"), { name: "name", value: fileName(doc).replace(/\.pdf$/i, ""), required: true, autocomplete: "off" });
+  form.append(field("New name", input), element("button", "save", "Save name"), element("p", "help", "Umlauts and accents are spelled out, because some job portals reject them."));
+  form.addEventListener("submit", async e => {
+    e.preventDefault();
+    try {
+      await request(`/api/shared-documents/${doc.id}/name`, "PUT", { name: input.value });
+      await load();
+      message.textContent = "";
+      showSharedDocuments();
+    } catch {
+      message.textContent = "The document was not renamed. Is the file still there, and is the server still running?";
+    }
+  });
+  row.replaceWith(form);
+  input.select();
 }
 
 async function uploadShared(files) {
@@ -1140,6 +1202,7 @@ setTheme(localStorage.getItem("theme") ?? (matchMedia("(prefers-color-scheme: da
 /* ---------- Start ---------- */
 
 document.getElementById("add-area").addEventListener("click", addArea);
+document.getElementById("refresh").addEventListener("click", refreshFromFolder);
 document.getElementById("open-shared").addEventListener("click", showSharedDocuments);
 trashButton.addEventListener("click", showTrash);
 suggestionsButton.addEventListener("click", showSuggestions);
@@ -1168,3 +1231,4 @@ load().then(() => document.fonts.ready).then(() => {
   showAll();
   if (!jobs.length && !suggestions.length && !trash.jobs.length) showWelcome();    // an area alone is not a start yet
 }).catch(() => { message.textContent = "The data could not be loaded."; });
+showFolderName().catch(() => {});

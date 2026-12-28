@@ -61,14 +61,14 @@ function showFolderStep(problem = "") {
   const promise = element("p", "promise", "");
   promise.append(
     element("b", "", "Your files stay as they are. "),
-    "Applicanvas copies the PDFs and never changes the originals. Nothing leaves this computer.",
+    "Applicanvas works with copies, so later changes in this folder do not show on the board. Nothing leaves this computer.",
   );
   const area = element("label", "folder", "");
   const input = Object.assign(document.createElement("input"), { type: "file", webkitdirectory: true });
   const status = element("p", "problem", problem);
   status.setAttribute("role", "status");
   area.append(
-    element("strong", "", "Drop your folder here"), element("span", "", "or"),
+    element("strong", "", "Drop your folder or your PDFs here"), element("span", "", "or"),
     element("span", "main", "Choose a folder"), input, status,
   );
 
@@ -76,45 +76,59 @@ function showFolderStep(problem = "") {
     status.textContent = "Reading the folder …";
     let files;
     try {
-      files = await read();
+      files = pdfsIn(await read());
     } catch {
       showFolderStep("The folder could not be read. Please try again.");
       return;
     }
-    const groups = groupByFolder(files);
-    if (!groups.length) {
-      showFolderStep(`There are no PDFs in “${name}”. Please choose another folder.`);
+    if (!files.length) {
+      showFolderStep(`There are no PDFs in “${name}”. Please choose something else.`);
       return;
     }
-    const all = groups.flatMap(group => group.files.map(entry => ({ group, entry })));
-    for (const [i, { group, entry }] of all.entries()) {    // one after the other, so that a large folder does not fill the memory
-      status.textContent = `Reading PDF ${i + 1} of ${all.length} …`;
-      const found = await recognize(entry.file, group.folder);
-      entry.kind = found.kind;
-      if (found.company) Object.assign(group, { company: found.company, job: found.job });    // the newest letter comes last
+    for (const [i, entry] of files.entries()) {    // one after the other, so that a large folder does not fill the memory
+      status.textContent = `Reading PDF ${i + 1} of ${files.length} …`;
+      Object.assign(entry, await recognize(entry.file, entry.folder || name));
     }
-    if (status.isConnected) showCheckStep(groups);    // otherwise you chose the empty board in the meantime
+    let sorted;
+    try {
+      sorted = await request("/api/sort", "POST", files.map(({ file, folder, kind, letter, folder_names }) =>
+        ({ name: file.name, folder, kind: kind ?? "unknown", letter, folder_names })));
+    } catch {
+      showFolderStep("The PDFs could not be sorted. Is the server still running?");
+      return;
+    }
+    if (status.isConnected) showCheckStep(files, sorted);    // otherwise you chose the empty board in the meantime
   };
   input.addEventListener("change", () => {
     const files = [...input.files].map(file => ({ file, path: file.webkitRelativePath }));
     if (files.length) use(async () => files, files[0].path.split("/")[0]);
     else status.textContent = "This folder is empty. Please choose another one.";
   });
+  const single = Object.assign(document.createElement("input"), { type: "file", multiple: true, accept: ".pdf" });
+  const pick = element("label", "quiet pick", "Choose single PDFs instead");
+  pick.append(single);
+  single.addEventListener("change", () => {
+    const files = [...single.files].map(file => ({ file, path: `PDFs/${file.name}` }));
+    if (files.length) use(async () => files, "your selection");
+  });
   area.addEventListener("dragover", () => area.classList.add("drop"));
   area.addEventListener("dragleave", () => area.classList.remove("drop"));
   area.addEventListener("drop", e => {
     area.classList.remove("drop");
-    const entry = e.dataTransfer.items[0]?.webkitGetAsEntry();
-    if (entry?.isDirectory) use(() => filesIn(entry), entry.name);
-    else status.textContent = "Please drop a whole folder, not single files.";
+    const entries = [...e.dataTransfer.items].map(item => item.webkitGetAsEntry()).filter(Boolean);    // gone after the first await
+    if (entries.length === 1 && entries[0].isDirectory) use(() => filesIn(entries[0]), entries[0].name);
+    else if (entries.length) use(async () => {
+      const files = (await Promise.all(entries.map(filesIn))).flat();
+      return files.map(({ file, path }) => ({ file, path: `PDFs/${path}` }));
+    }, "your selection");
   });
 
   showStep("Where are your applications?", [
-    element("p", "", "Choose the folder with your cover letters and resumes. It works best with one subfolder per job, named after the company."),
+    element("p", "", "Choose the folder with your cover letters and resumes. It does not have to be tidy: I read which company and job a cover letter is for, and sort the rest by the file names."),
     promise,
     element("p", "small", "Your browser may ask whether you want to upload the files. They only go to this app on your own computer."),
     actionButton("quiet", "Start with an empty board", closeWelcome),
-  ], [area]);
+  ], [area, pick]);
 }
 
 /** All files in a dropped folder and its subfolders, each with its path, like the file dialog delivers them. */
@@ -132,57 +146,125 @@ async function filesIn(entry) {
   }
 }
 
-/** "Applications/Heron Energy/2026/CV.pdf" belongs to Heron Energy: every first subfolder is one job.
-    Until a cover letter tells more, the name of the folder is the company. */
-function groupByFolder(files) {
-  const groups = new Map();
+/** The PDFs, each with its first subfolder: "Applications/Heron Energy/2026/CV.pdf" lies in "Heron Energy", a loose one in "". */
+function pdfsIn(files) {
+  const pdfs = [];
   for (const { file, path } of files) {
     if (!/\.pdf$/i.test(file.name) || file.name.startsWith(".")) continue;
-    const [root, ...rest] = path.normalize().split("/");    // normalize: macOS stores ü as two characters
-    const loose = rest.length === 1;    // not in a subfolder, so the chosen folder itself gives the name
-    const key = loose ? "" : rest[0];
-    const folder = loose ? root : rest[0];
-    if (!groups.has(key)) groups.set(key, { folder, loose, company: folder, job: "", files: [] });
-    groups.get(key).files.push({ file, kind: null });
+    const parts = path.normalize().split("/");    // normalize: macOS stores ü as two characters
+    pdfs.push({ file, folder: parts.length > 2 ? parts[1] : "" });
   }
   // Oldest first, because the board shows the document that was added last as the newest version
-  for (const group of groups.values()) group.files.sort((a, b) => a.file.lastModified - b.file.lastModified);
-  return [...groups.values()];
+  return pdfs.sort((a, b) => a.file.lastModified - b.file.lastModified);
 }
 
 /* ---------- Step 3: checking what was found ---------- */
 
 const sameName = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
-function showCheckStep(groups) {
-  const count = groups.reduce((sum, group) => sum + group.files.length, 0);
+/** sorted comes from /api/sort: the jobs with their files, and the files that belong to no job for sure. */
+function showCheckStep(files, sorted) {
   const form = element("form", "found", "");
   form.id = "found";
-  groups.sort((a, b) => a.loose - b.loose || a.company.localeCompare(b.company) || a.job.localeCompare(b.job));
-  const rows = groups.map(group => jobRow(group, groups.length > 1));
   const boxes = [];
-  for (const [i, row] of rows.entries()) {
-    let box = boxes.find(box => sameName(box.company.value, groups[i].company));
+  const rows = [];
+  const pile = unsortedPile();
+  form.append(pile.element);
+
+  const addRow = (company, job) => {
+    let box = company && boxes.find(box => sameName(box.company.value, company));
     if (!box) {
-      box = companyBox(groups[i].company);
+      box = companyBox(company);
       boxes.push(box);
       form.append(box.element);
     }
+    const row = jobRow(job);
+    rows.push(row);
     box.add(row);
+    takesFiles(row);
+    return row;
+  };
+  // A file moves by its menu or by dragging it. Both end here
+  const move = (line, place) => {
+    if (line.place === place) return;
+    line.place.remove(line);
+    place.add(line);
+    line.sure = true;    // now it was you who decided
+    line.show();
+    update();
+  };
+  const takesFiles = place => {
+    place.element.addEventListener("dragover", e => {
+      if (!dragged || place.jobId) return;
+      e.preventDefault();
+      place.element.classList.add("drop");
+    });
+    place.element.addEventListener("dragleave", () => place.element.classList.remove("drop"));
+    place.element.addEventListener("drop", () => {
+      place.element.classList.remove("drop");
+      if (dragged && !place.jobId) move(dragged, place);
+    });
+  };
+  takesFiles(pile);
+  let dragged = null;
+  const lines = files.map(({ file, kind }) => {
+    const line = fileLine(file, kind);
+    line.element.addEventListener("dragstart", e => {
+      dragged = line;
+      e.dataTransfer.setData("text/plain", file.name);    // Firefox does not start without data
+      pile.element.hidden = false;
+    });
+    line.element.addEventListener("dragend", () => { dragged = null; update(); });
+    line.kind.addEventListener("change", () => {
+      if (line.kind.value !== "move") return;
+      line.kind.value = kind ?? "";
+      move(line, pile);
+      line.job.focus();
+    });
+    line.job.addEventListener("change", () => {
+      const choice = line.job.value;
+      if (choice === "new") {
+        const row = addRow("", "");
+        move(line, row);
+        row.box.company.focus();
+      } else if (choice.startsWith("job")) {
+        move(line, rows[Number(choice.slice(3))]);
+        line.kind.focus();
+      }
+    });
+    return line;
+  });
+
+  const byName = (a, b) => a.company.localeCompare(b.company) || a.job.localeCompare(b.job);
+  for (const found of sorted.jobs.sort(byName)) {
+    const row = addRow(found.company, found.job);
+    for (const { file, sure } of found.files) {
+      lines[file].sure = sure;
+      row.add(lines[file]);
+    }
+  }
+  for (const index of sorted.unsorted) {
+    pile.add(lines[index]);
+    if (files[index].kind === "certificate") lines[index].general = true;    // grades usually go to every company
   }
 
   const save = element("button", "main", "");
   save.setAttribute("form", form.id);    // the button is on the left, the form on the right
-  const back = actionButton("quiet", "Choose another folder", () => showFolderStep());
+  const back = actionButton("quiet", "Choose something else", () => showFolderStep());
+  const open = element("p", "", "");
+  open.setAttribute("role", "status");
   const status = element("p", "problem", "");
   status.setAttribute("role", "status");
   const chosen = () => rows.filter(row => row.tick.checked);
-  const update = () => {
+  function update() {
     const number = chosen().length;
     save.textContent = `Put ${number} ${number === 1 ? "job" : "jobs"} on my board`;
     save.disabled = !number;
     boxes.forEach(box => box.update());
-  };
+    pile.update(rows);
+    const left = pile.lines.filter(line => line.job.value === "").length;
+    open.textContent = left ? `${left} ${left === 1 ? "PDF is" : "PDFs are"} not sorted yet. What you leave there is not copied.` : "";
+  }
   form.addEventListener("change", e => {
     const box = boxes.find(box => box.company === e.target);
     const twin = box && boxes.find(other => other !== box && sameName(other.company.value, box.company.value));
@@ -202,13 +284,16 @@ function showCheckStep(groups) {
     const controls = [save, back, ...form.elements];
     const locked = controls.map(control => control.disabled);
     controls.forEach(control => { control.disabled = true; });
+    lines.forEach(line => { line.element.draggable = false; });
     try {
       for (const row of todo) {
         status.textContent = `Copying ${row.box.company.value} …`;
         await saveJob(row);
       }
+      await saveGeneral(pile);
     } catch (error) {
       controls.forEach((control, i) => { control.disabled = locked[i]; });
+      lines.forEach(line => { line.element.draggable = true; });
       rows.filter(row => row.jobId).forEach(row => { row.tick.disabled = row.title.disabled = true; });
       update();
       status.textContent = `${error.message} Nothing is copied twice if you try again.`;
@@ -216,21 +301,77 @@ function showCheckStep(groups) {
     }
     await load();
     closeWelcome();
-    showFirstHint();
+    await showFirstHint();
     showAll();
   });
 
   showStep("Is this right?", [
-    element("p", "", `I found ${count} ${count === 1 ? "PDF" : "PDFs"}. Jobs at the same company share a frame. To put two companies together, give them the same name.`),
-    element("p", "", "Untick what does not belong here, and say what a file is where I could not tell."),
-    save, back, status,
+    element("p", "", `I found ${files.length} ${files.length === 1 ? "PDF" : "PDFs"}. Please check the marked ones: I only guessed their job from the file name.`),
+    element("p", "", "Drag a PDF to another job if it is in the wrong place. To put two companies together, give them the same name."),
+    open, save, back, status,
   ], [form]);
+}
+
+/** One PDF. In a job it asks what the PDF is, in the pile which job it is for. */
+function fileLine(file, kind) {
+  const line = {
+    file, place: null, sure: true, general: false,
+    element: element("div", "file-line", ""), kind: document.createElement("select"), job: document.createElement("select"),
+    show() {
+      const inJob = Boolean(line.place.tick);
+      line.element.replaceChildren(field(file.name, inJob ? line.kind : line.job));
+      line.element.classList.toggle("unsure", inJob && !line.sure);
+      if (inJob && !line.sure) line.element.append(element("p", "guess", "Guessed. Is this the right job?"));
+    },
+  };
+  line.element.draggable = true;
+  line.kind.required = true;    // the browser asks for the missing answer before anything is copied
+  line.kind.add(new Option("What is this?", ""));
+  for (const [value, text] of Object.entries(KIND)) line.kind.add(new Option(text, value));
+  line.kind.add(new Option("Wrong job, sort it again", "move"));
+  line.kind.add(new Option("Leave it out", "none"));
+  line.kind.value = kind ?? "";
+  return line;
+}
+
+/** The PDFs that nobody can assign for sure. It is better to ask than to put a letter to the wrong company. */
+function unsortedPile() {
+  const box = element("fieldset", "company pile", "");
+  const list = element("div", "pile-lines", "");
+  box.append(element("legend", "", "Not sorted yet"), element("p", "", "Which job are these for? Choose it, or drag the PDF there."), list);
+  const pile = {
+    element: box, lines: [],
+    add(line) {
+      line.place = pile;
+      pile.lines.push(line);
+      list.append(line.element);
+      line.show();
+    },
+    remove(line) { pile.lines.splice(pile.lines.indexOf(line), 1); },
+    update(rows) {
+      box.hidden = !pile.lines.length;
+      for (const line of pile.lines) {
+        const before = line.general ? "general" : line.job.value;
+        line.general = false;
+        line.job.replaceChildren(new Option("Not sorted, leave it out", ""));
+        for (const [i, row] of rows.entries()) {
+          if (row.jobId || !row.box.company.value.trim()) continue;
+          const title = row.title.value.trim();
+          line.job.add(new Option(row.box.company.value.trim() + (title && `: ${title}`), `job${i}`));
+        }
+        line.job.add(new Option("A new job", "new"));
+        line.job.add(new Option("General, for several jobs", "general"));
+        line.job.value = before === "general" ? "general" : "";
+      }
+    },
+  };
+  return pile;
 }
 
 /** One company with all of its jobs. */
 function companyBox(name) {
   const box = element("fieldset", "company", "");
-  const company = Object.assign(document.createElement("input"), { value: name, required: true, autocomplete: "off" });
+  const company = Object.assign(document.createElement("input"), { value: name, required: true, autocomplete: "off", placeholder: "Company" });
   company.setAttribute("aria-label", "Company");
   company.addEventListener("keydown", e => {
     if (e.key !== "Enter") return;
@@ -251,38 +392,38 @@ function companyBox(name) {
   };
 }
 
-/** One job with its files. severalGroups: then loose files next to the subfolders are rarely a job. */
-function jobRow(group, severalGroups) {
-  const has = (...kinds) => group.files.some(file => kinds.includes(file.kind));
-  const onlyProofs = has("certificate") && !has("cover_letter", "resume");    // a folder of grades is not a job
+/** One job with its files. */
+function jobRow(name) {
   const row = element("section", "found-job", "");
-  const tick = Object.assign(document.createElement("input"), { type: "checkbox", checked: !onlyProofs && !(group.loose && severalGroups) });
-  tick.setAttribute("aria-label", `Add ${group.folder}`);
-  const title = Object.assign(document.createElement("input"), { value: group.job, placeholder: "Job title (optional)", autocomplete: "off" });
+  const tick = Object.assign(document.createElement("input"), { type: "checkbox", checked: true });
+  tick.setAttribute("aria-label", `Add ${name || "this job"}`);
+  const title = Object.assign(document.createElement("input"), { value: name, placeholder: "Job title (optional)", autocomplete: "off" });
   title.setAttribute("aria-label", "Job title");
   const head = element("div", "head", "");
   head.append(tick, title);
   const content = element("div", "content", "");
-  const files = group.files.map(({ file, kind }) => {
-    const select = document.createElement("select");
-    select.required = true;    // the browser asks for the missing answer before anything is copied
-    select.add(new Option("What is this?", ""));
-    for (const [value, text] of Object.entries(KIND)) select.add(new Option(text, value));
-    select.add(new Option("Leave it out", "none"));
-    select.value = kind ?? "";
-    const line = field(file.name, select);
-    content.append(line);
-    return { file, select, line };
-  });
+  const job = {
+    element: row, tick, title, files: [], box: null, jobId: null,
+    add(line) {
+      line.place = job;
+      job.files.push(line);
+      content.append(line.element);
+      line.show();
+      show();
+    },
+    remove(line) {
+      job.files.splice(job.files.indexOf(line), 1);
+      line.kind.disabled = false;
+    },
+  };
   // Disabled fields are neither checked nor focused, so an unticked job cannot block the button
   const show = () => {
     content.hidden = !tick.checked;
-    for (const control of [title, ...files.map(f => f.select)]) control.disabled = !tick.checked;
+    for (const control of [title, ...job.files.map(line => line.kind)]) control.disabled = !tick.checked;
   };
   tick.addEventListener("change", show);
-  show();
   row.append(head, content);
-  return { element: row, tick, title, files, box: null, jobId: null };
+  return job;
 }
 
 /** Adds the job, then its PDFs one after the other. What is done is crossed off, so a second try continues there. */
@@ -295,9 +436,9 @@ async function saveJob(row) {
     throw new Error(`“${company}” was not saved. Is the server still running?`);
   }
   while (row.files.length) {
-    const { file, select, line } = row.files[0];
-    if (select.value !== "none") {
-      const query = new URLSearchParams({ kind: select.value, name: file.name });
+    const { file, kind, element: line } = row.files[0];
+    if (kind.value !== "none") {
+      const query = new URLSearchParams({ kind: kind.value, name: file.name });
       try {
         await request(`/api/jobs/${row.jobId}/documents?${query}`, "POST", file);
       } catch {
@@ -313,17 +454,84 @@ async function saveJob(row) {
   if (!row.box.jobs.length) row.box.element.remove();
 }
 
-function showFirstHint() {
+/** General documents are stored once and can be ticked for every job later. */
+async function saveGeneral(pile) {
+  for (const line of pile.lines.filter(line => line.job.value === "general")) {
+    try {
+      await request(`/api/shared-documents?${new URLSearchParams({ name: line.file.name })}`, "POST", line.file);
+    } catch {
+      throw new Error(`“${line.file.name}” was not copied. If it is larger than 25 MB or not a real PDF, leave it out.`);
+    }
+    pile.remove(line);
+    line.element.remove();
+  }
+}
+
+/* ---------- Afterwards: the sorted folder and the originals ---------- */
+
+async function showFirstHint() {
   closeDetails();
   const done = actionButton("save", "Got it", () => { closeDetails(); showAll(); });
+  const status = element("p", "", "");
+  status.setAttribute("role", "status");
+  const openFolder = actionButton("secondary", "Show my sorted folder", async () => {
+    const { folder, opened } = await request("/api/sorted-folder", "POST", {});
+    status.textContent = opened ? "" : `The sorted copies are in ${folder}`;
+  });
+  const originals = element("section", "", "");
+  if ((await request("/api/originals")).possible) showOriginals(originals);
   details.replaceChildren(
     element("h2", "", "Your board is ready"),
     element("p", "", "Every job starts as an idea. Click a card to set its status, for example to “Sent”."),
-    element("p", "", "Drag companies wherever you like, and drop new PDFs straight onto a card."),
-    done,
+    element("p", "", "Drag companies wherever you like, and drop new PDFs straight onto a card. From now on the board only works with its own copies."),
+    element("h3", "", "Sorted on your computer"),
+    element("p", "", "The copies of your PDFs now lie in one folder per company, with one folder per job in it."),
+    openFolder, status, originals, done,
   );
   details.hidden = false;
   done.focus();
+}
+
+/** Offers to clean up. Two steps, because the second one touches your own files. */
+function showOriginals(section, text = "Your originals are still where they were. Do you want to put them into the Trash? Choose the folder again, then I check which PDFs have an identical copy.") {
+  const status = element("p", "", text);
+  status.setAttribute("role", "status");
+  const find = actionButton("secondary", "Check my originals …", async () => {
+    find.disabled = true;
+    status.textContent = "Please choose the folder in the window that opens …";
+    try {
+      const found = await request("/api/originals/find", "POST", {});
+      if (!found.folder) return showOriginals(section);
+      if (!found.copied.length) return showOriginals(section, `No PDF in “${found.folder}” has an identical copy here, so nothing will be moved.`);
+      askForTrash(section, found);
+    } catch {
+      showOriginals(section, "The folder could not be read. Nothing was moved.");
+    }
+  });
+  section.replaceChildren(element("h3", "", "Clean up"), status, find);
+}
+
+function askForTrash(section, { folder, copied, others }) {
+  const list = element("details", "", "");
+  list.append(element("summary", "", "Show the names"), ...copied.map(name => element("p", "", name)));
+  const move = actionButton("danger", `Move ${copied.length} ${copied.length === 1 ? "PDF" : "PDFs"} to the Trash`, async () => {
+    move.disabled = keep.disabled = true;
+    try {
+      const { moved } = await request("/api/originals/trash", "POST", {});
+      const rest = moved < copied.length ? ` ${copied.length - moved} could not be moved and stayed.` : "";
+      section.replaceChildren(element("h3", "", "Clean up"), element("p", "", `${moved} moved. You can get them back from the Trash.${rest}`));
+    } catch {
+      showOriginals(section, "That did not work. Please look into your folder before you try again.");
+    }
+  });
+  const keep = actionButton("secondary", "Keep them", () => showOriginals(section));
+  section.replaceChildren(
+    element("h3", "", "Clean up"),
+    element("p", "", `${copied.length} of ${copied.length + others.length} PDFs in “${folder}” have an identical copy here.`
+      + (others.length ? ` The other ${others.length} ${others.length === 1 ? "stays" : "stay"} where ${others.length === 1 ? "it is" : "they are"}.` : "")),
+    list, move, keep,
+  );
+  keep.focus();
 }
 
 // A file dropped next to the target would otherwise replace the app in this tab

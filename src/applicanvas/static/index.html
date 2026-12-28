@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <title>Applicanvas</title>
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <link rel="icon" href="data:,">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -14,7 +14,9 @@
     <button id="add-job" class="icon-button" data-tip="Add job" aria-label="Add job"><svg><use href="icons.svg#file-earmark-plus"/></svg></button>
     <button id="add-area" class="icon-button" data-tip="Add area: a colored field to group companies" aria-label="Add area"><svg><use href="icons.svg#plus-square-dotted"/></svg></button>
     <button id="open-shared" class="icon-button" data-tip="Shared documents" aria-label="Shared documents"><svg><use href="icons.svg#folder2-open"/></svg></button>
+    <button id="refresh" class="icon-button" data-tip="Refresh: takes over what you changed in the folder" aria-label="Refresh"><svg><use href="icons.svg#arrow-clockwise"/></svg></button>
     <button id="open-suggestions" class="icon-button" data-tip="Suggested jobs: check them, then save or dismiss" aria-label="Suggested jobs" hidden><svg><use href="icons.svg#lightbulb"/></svg><span class="count"></span></button>
+    <span id="folder-name"></span>
   </header>
   <p id="message" role="status"></p>
   <aside id="details" aria-label="Details" hidden></aside>

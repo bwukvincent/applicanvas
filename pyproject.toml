@@ -10,6 +10,7 @@ dependencies = [
     "pypdfium2>=5.16",
     "pillow>=13.0",
     "mcp>=2.4",
+    "send2trash>=2.2",
 ]
 classifiers = ["Private :: Do Not Upload"]    # PyPI, the public package index, rejects it. See the copyright in the README
 

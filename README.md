@@ -13,14 +13,17 @@ version was the newest and which one I had sent. All companies and people in the
 - **Whiteboard:** every company is a frame, its jobs are cards inside. Rename a company on the board, give two the same name
   to put them together, or drag a card onto another company. Drag frames wherever you like, zoom and pan. Frames
   you have never moved arrange themselves.
-- **Easy start:** choose the folder with your applications. The app recognizes cover letters and resumes by their name and
-  text and puts jobs at the same company together, you check the result, and it puts copies on the board.
+- **Easy start:** choose the folder with your applications, tidy or not. The app reads which company and job a cover letter
+  is for, sorts the resumes by their file names, marks what it only guessed and asks about the rest. The copies end up in one
+  folder per company and job. On a Mac you can then put the originals into the Trash, but only those with an identical copy.
+- **Refresh:** after you deleted or added PDFs in the folder yourself, one click brings the board up to date.
 - **Areas:** draw colored fields such as "Send this week". Companies on an area move along with it.
 - **Status with history:** idea, ready to send, sent, interview, offer, rejected or paused. Every change keeps its date, with
   undo and redo.
-- **Documents:** drop PDFs onto a job. Several versions stay side by side, the newest first, each with a preview, and you can
+- **Documents:** drop PDFs onto a job. Several versions stay side by side, the newest first and marked with a star, each with a preview, and you can
   see which one was sent. Grades and other proofs are stored once and ticked for every job that got them.
-- **Uploading to a job portal:** choose the PDFs, and the app puts copies of them into one folder and opens it. Afterwards
+- **Uploading to a job portal:** choose the PDFs, and the app puts copies of them into one folder and opens it. Umlauts
+  and accents in file names are spelled out, because some portals reject them. Afterwards
   "Mark as sent" ticks the documents and sets the status in one step.
 - **Trash:** drag a card, a company, an area or a PDF onto the trash can. You can restore it for 30 days.
 - **Suggestions from Claude (optional):** Claude reads a posting and fills in the form, you check it and save.
@@ -58,8 +61,8 @@ Keep your data in a folder outside this project, so that it can never end up on 
 
     .venv/bin/python -m applicanvas ~/my-applications
 
-The folder contains the database `applications.db`, one subfolder of PDFs per job, `shared-documents/` and `upload/`. Copy the
-whole folder to back everything up. Only edit the originals, because every upload replaces the PDFs in `upload/`.
+The folder contains the database `applications.db`, the PDFs in `applications/Company/Job/`, `shared-documents/`
+and `upload/`. The board shows its name at the top. Copy the whole folder to back everything up. Only edit the originals, because every upload replaces the PDFs in `upload/`.
 
     .venv/bin/python -m applicanvas.check ~/my-applications    # lists all jobs and reports missing files
 
@@ -97,7 +100,9 @@ The program is the Python package `src/applicanvas/`. Around it are only the fil
 | `schema.sql`, `migrations/` | the tables and every later change to them, applied at the start |
 | `facts.py` | what a job consists of, one set of rules for the form, the server and language models |
 | `guess_pdf_kind.py`, `recognize.py` | tell cover letters and resumes apart, by file name, then by text |
+| `sorting.py` | suggests which PDF belongs to which job |
 | `files.py`, `preview.py`, `mac.py` | store PDFs, draw their first page, open Finder |
+| `refresh.py`, `originals.py` | compare the board with the folder, put copied originals into the trash |
 | `static/` | the board: everything the browser loads |
 | `mcp_server.py`, `connect_claude.py` | the connection to Claude through MCP, the Model Context Protocol |
 | `seed.py`, `check.py`, `folder.py` | add sample jobs, find missing files, know where the data lies |
@@ -121,7 +126,7 @@ Some decisions and their reasons:
 
 - Shared documents cannot be removed yet.
 - When you delete a job for good, its PDFs stay in the folder.
-- There are no automated tests in the project yet.
+- When you rename a company on the board, its folder keeps the old name.
 
 Ideas for later: other language models, also local ones, a list and a column view next to the board, and a search across all
 documents.
