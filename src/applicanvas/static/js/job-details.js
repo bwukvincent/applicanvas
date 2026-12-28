@@ -2,9 +2,9 @@
 
 import { cardForm } from "./cards.js";
 import { documentCard, includedRow, showUpload, uploadArea } from "./documents.js";
-import { cardName, details, element, formatDate, iconButton, KIND, message, sectionTitle, STATUS } from "./elements.js";
+import { cardName, details, element, formatDate, iconButton, KIND, message, sectionTitle, STATUS, symbol } from "./elements.js";
 import { showJobForm } from "./job-form.js";
-import { closeDetails, unfold } from "./panel.js";
+import { closeDetails, isLarge, openJob } from "./panel.js";
 import { showUploadChoice } from "./portal-upload.js";
 import { cards, companies, jobs, load, request, sharedDocuments } from "./state.js";
 import { trashJob } from "./trash.js";
@@ -74,20 +74,58 @@ function showCard(card) {
   details.scrollTop = 0;
 }
 
+/** First a small popup with the essentials. Its arrow opens everything in the large window. */
 function showJob(job) {
+  if (isLarge(job)) showEverything(job);
+  else showEssentials(job);
+}
+
+function headOf(job, ...buttons) {
   const title = element("div", "title", "");
   title.append(element("h2", "", job.title), element("p", "", `${job.company}, ${job.location ?? "location open"}`));
   const head = element("div", "head", "");
-  head.append(
-    title,
-    iconButton("", "pencil", "Edit", () => showJobForm(job)),
-    iconButton("", "trash3", "Move to trash", () => trashJob(job)),
-    iconButton("close", "x-lg", "Close", closeDetails),
+  head.append(title, ...buttons, iconButton("close", "x-lg", "Close", closeDetails));
+  return head;
+}
+
+function showEssentials(job) {
+  const pages = element("div", "pages", "");
+  for (const [kind, label] of Object.entries(KIND)) {
+    const versions = job.documents.filter(doc => doc.kind === kind);
+    if (!versions.length) continue;
+    const newest = element("section", "", "");
+    newest.append(element("h4", "", label), documentCard(job, versions[0], 0, versions.length));
+    pages.append(newest);
+  }
+  const foot = element("div", "foot", "");
+  const included = element("span", "", `${job.shared_documents.length} included`);
+  included.prepend(symbol("folder2-open"));
+  included.dataset.tip = "Shared documents this company received";
+  if (job.documents.length || sharedDocuments.length) foot.append(prepareButton(job), included);
+  details.replaceChildren(
+    headOf(job, iconButton("", "arrows-angle-expand", "Show everything", () => showEverything(job))),
+    statusButtons(job), undoRedoButtons(job),
+    pages.children.length ? pages : uploadArea(files => showUpload(job, files)), foot,
   );
+  openJob(job, "popup");
+}
+
+function showEverything(job) {
   const columns = element("div", "columns", "");
   columns.append(documentsOf(job), aboutJob(job));
+  const head = headOf(job,
+    iconButton("", "pencil", "Edit", () => showJobForm(job)),
+    iconButton("", "trash3", "Move to trash", () => trashJob(job)),
+  );
   details.replaceChildren(head, statusButtons(job), undoRedoButtons(job), columns);
-  unfold(job);
+  openJob(job, "large");
+}
+
+function prepareButton(job) {
+  const prepare = element("button", "save", "Prepare upload");
+  prepare.dataset.tip = "Choose the PDFs for a job portal. They are put into one folder that opens in Finder.";
+  prepare.addEventListener("click", () => showUploadChoice(job));
+  return prepare;
 }
 
 /** The left column: every version of the PDFs that belong to this job. */
@@ -112,10 +150,7 @@ function aboutJob(job) {
     column.append(sectionTitle("folder2-open", "Shared documents"), ...sharedDocuments.map(doc => includedRow(job, doc)));
   }
   if (job.documents.length || sharedDocuments.length) {
-    const prepare = element("button", "save", "Prepare upload");
-    prepare.dataset.tip = "Choose the PDFs for a job portal. They are put into one folder that opens in Finder.";
-    prepare.addEventListener("click", () => showUploadChoice(job));
-    column.append(prepare);
+    column.append(prepareButton(job));
   }
   if (job.url) {
     const link = element("a", "", "Open posting");

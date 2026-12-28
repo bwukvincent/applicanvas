@@ -3,7 +3,7 @@
 import { addedOn, fileName, newestBadge } from "./documents.js";
 import { details, element, formatDate, iconButton, KIND, message, sectionTitle, STATUS } from "./elements.js";
 import { showDetails } from "./job-details.js";
-import { unfold } from "./panel.js";
+import { openJob } from "./panel.js";
 import { jobs, load, request, sharedDocuments } from "./state.js";
 
 /** Asks which PDFs the portal wants. The server copies them into the upload folder and opens it. */
@@ -71,7 +71,7 @@ export function showUploadChoice(job) {
     message.textContent = `The documents are ticked. Status: ${STATUS[updated.status]} since ${formatDate(updated.since)}.`;
   });
   details.replaceChildren(form);
-  unfold(job);
+  openJob(job);
   details.scrollTop = 0;
   save.focus();
 }

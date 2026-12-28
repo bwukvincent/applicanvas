@@ -6,23 +6,19 @@ import { makeDraggable, snap, startCarryingJob, startMovingCard } from "./drag.j
 import { details, element, map, world } from "./elements.js";
 import { shortStatus, showDetails } from "./job-details.js";
 import { cardMenu, jobMenu, openMenuOn } from "./menu.js";
-import { closeDetails, isUnfolded, keepUnfolded } from "./panel.js";
+import { closeDetails, isJobOpen, keepJobOpen, placePopup } from "./panel.js";
 import { areas, cards, jobs } from "./state.js";
 
 export let view = { x: 0, y: 0, zoom: 1 };    // which part of the map is visible
 
 export const GRID = 24;    // distance between the dots, cards snap to them
 export const GAP = 2 * GRID;
-export const HEADER = 76;    // room for the title at the top of the window
-
-/** The size of a card. While a job is unfolded in it, the size from before counts, so that nothing else moves. */
-export const sizeOf = card => card.folded ?? { width: card.button.offsetWidth, height: card.button.offsetHeight };
 
 /** Fills columns from the left: every card goes to the column that is the shortest so far. */
 function arrange() {
   if (!cards.length) return;
-  const { width } = sizeOf(cards[0]);
-  const area = cards.reduce((sum, c) => sum + (width + GAP) * (sizeOf(c).height + GAP), 0);
+  const width = cards[0].button.offsetWidth;
+  const area = cards.reduce((sum, c) => sum + (width + GAP) * (c.button.offsetHeight + GAP), 0);
   const count = Math.max(1, Math.round(Math.sqrt(area * 1.6) / (width + GAP)));    // about as wide as a screen
   const heights = Array(Math.min(count, cards.length)).fill(0);
   // In the order they were added, so that a new card does not push the others around. The server sends them like that
@@ -30,22 +26,22 @@ function arrange() {
     const column = heights.indexOf(Math.min(...heights));
     const calculated = { x: column * (width + GAP), y: heights[column] };
     // Moved cards keep their column slot, otherwise all others would jump after every move
-    heights[column] += Math.ceil((sizeOf(card).height + GAP) / GRID) * GRID;
+    heights[column] += Math.ceil((card.button.offsetHeight + GAP) / GRID) * GRID;
     card.place = card.x == null ? calculated : { x: card.x, y: card.y };
   }
 }
 
 /** The free place that is closest to this card: beside it, below it, then further away. */
 export function freePlaceNear(card, newCard) {
-  const box = (place, { width, height }) => ({ ...place, right: place.x + width, bottom: place.y + height });
-  const others = cards.filter(c => c !== newCard).map(c => box(c.place, sizeOf(c)));
+  const box = (place, node) => ({ ...place, right: place.x + node.offsetWidth, bottom: place.y + node.offsetHeight });
+  const others = cards.filter(c => c !== newCard).map(c => box(c.place, c.button));
   const isFree = place => {
-    const mine = box(place, sizeOf(newCard));
+    const mine = box(place, newCard.button);
     return others.every(o => mine.x >= o.right || mine.right <= o.x || mine.y >= o.bottom || mine.bottom <= o.y);
   };
   const { x, y } = card.place;
-  const wide = sizeOf(card).width + GAP;
-  const below = sizeOf(card).height + GAP;
+  const wide = card.button.offsetWidth + GAP;
+  const below = card.button.offsetHeight + GAP;
   const places = [];
   for (let step = 1; step <= 40; step++) places.push([step * wide, 0], [0, below + (step - 1) * 4 * GRID], [-step * wide, 0]);
   const place = places.map(([dx, dy]) => ({ x: snap(x + dx), y: snap(y + dy) })).find(isFree);
@@ -78,7 +74,7 @@ export function build() {
     openMenuOn(card.button, () => cardMenu(card));
     world.append(card.button);
   }
-  keepUnfolded();
+  keepJobOpen();
 }
 
 /** Puts every area and every card in its place. */
@@ -93,26 +89,16 @@ export function place() {
     button.style.left = `${place.x}px`;
     button.style.top = `${place.y}px`;
   }
+  placePopup();
 }
 
-function applyView(flying = false) {
-  map.classList.toggle("flying", flying);
+function applyView() {
   world.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.zoom})`;
+  placePopup();
   // The dots move and zoom with the board. Zoomed out, only every fourth one is left
   const dots = GRID * view.zoom * (view.zoom < 0.5 ? 4 : 1);
   map.style.backgroundSize = `${dots}px ${dots}px`;
   map.style.backgroundPosition = `${view.x - dots / 2}px ${view.y - dots / 2}px`;
-}
-
-export function jumpTo(next) {
-  view = next;
-  applyView();
-}
-
-/** Moves the board there in one smooth motion. */
-export function flyTo(next) {
-  view = next;
-  applyView(true);
 }
 
 function zoomBy(factor, mouseX, mouseY) {
@@ -126,7 +112,7 @@ function zoomBy(factor, mouseX, mouseY) {
 export function edges(margin) {
   const boxes = [
     ...areas.map(a => ({ x: a.x, y: a.y, width: a.width, height: a.height })),
-    ...cards.map(c => ({ ...c.place, ...sizeOf(c) })),
+    ...cards.map(c => ({ ...c.place, width: c.button.offsetWidth, height: c.button.offsetHeight })),
   ];
   return {
     left: Math.min(...boxes.map(b => b.x)) - margin,
@@ -137,14 +123,15 @@ export function edges(margin) {
 }
 
 export function showAll() {
-  if (isUnfolded()) closeDetails();
+  if (isJobOpen()) closeDetails();
   if (!cards.length && !areas.length) return;
   const { left, top, right, bottom } = edges(GAP);
+  const header = 76;    // room for the title
   const width = innerWidth - (details.hidden ? 0 : details.offsetWidth % innerWidth);    // only the part the details leave free
-  const zoom = Math.min(1.2, width / (right - left), (innerHeight - HEADER) / (bottom - top));
+  const zoom = Math.min(1.2, width / (right - left), (innerHeight - header) / (bottom - top));
   view = {
     x: width / 2 - (left + right) / 2 * zoom,
-    y: HEADER + (innerHeight - HEADER) / 2 - (top + bottom) / 2 * zoom,
+    y: header + (innerHeight - header) / 2 - (top + bottom) / 2 * zoom,
     zoom,
   };
   applyView();

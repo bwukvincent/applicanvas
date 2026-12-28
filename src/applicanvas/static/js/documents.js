@@ -3,7 +3,7 @@
 import { makeDraggable, startCarrying } from "./drag.js";
 import { details, element, field, formatDate, iconButton, KIND, message, symbol } from "./elements.js";
 import { showDetails } from "./job-details.js";
-import { unfold } from "./panel.js";
+import { openJob } from "./panel.js";
 import { jobs, load, request } from "./state.js";
 import { trashDocument } from "./trash.js";
 
@@ -181,6 +181,6 @@ export async function showUpload(job, files) {
     showDetails(jobs.find(j => j.id === job.id));
   });
   details.replaceChildren(form);
-  unfold(jobs.find(j => j.id === job.id));
+  openJob(jobs.find(j => j.id === job.id));
   save.focus();
 }
