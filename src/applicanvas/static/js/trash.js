@@ -3,14 +3,14 @@
 import { fileName } from "./documents.js";
 import { details, element, iconButton, message } from "./elements.js";
 import { showDetails } from "./job-details.js";
-import { closeDetails, isUnfolded } from "./panel.js";
+import { closeDetails, isJobOpen } from "./panel.js";
 import { jobs, load, request, trash } from "./state.js";
 
 /** Asks no question first, because everything can be restored. Returns whether it worked. */
 export async function moveToTrash(address, what) {
   try {
     await request(address, "DELETE");
-    if (!isUnfolded()) closeDetails();    // an unfolded job stays open, unless it is the one in the trash now
+    if (!isJobOpen()) closeDetails();    // an open job stays open, unless it is the one in the trash now
     await load();
     message.textContent = `${what} in the trash. You can restore everything there.`;
     return true;

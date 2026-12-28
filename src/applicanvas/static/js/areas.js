@@ -1,6 +1,6 @@
 /* Areas: the colored fields behind the cards. */
 
-import { edges, GAP, GRID, showAll, sizeOf } from "./board.js";
+import { edges, GAP, GRID, showAll } from "./board.js";
 import { makeDraggable, snap, startMovingCard } from "./drag.js";
 import { details, element, field, iconButton, message, world } from "./elements.js";
 import { closeDetails } from "./panel.js";
@@ -26,8 +26,8 @@ export function buildArea(area) {
 
 /** A card lies on an area if its center does. */
 function liesOn(area, card) {
-  const x = card.place.x + sizeOf(card).width / 2;
-  const y = card.place.y + sizeOf(card).height / 2;
+  const x = card.place.x + card.button.offsetWidth / 2;
+  const y = card.place.y + card.button.offsetHeight / 2;
   return x > area.x && x < area.x + area.width && y > area.y && y < area.y + area.height;
 }
 

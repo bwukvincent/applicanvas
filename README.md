@@ -12,8 +12,8 @@ version was the newest and which one I had sent. All companies and people in the
 
 - **Whiteboard:** every company has a card with its jobs. Drag cards wherever you like, zoom and pan. Cards you have never
   moved arrange themselves. Give two companies the same name to put them together.
-- **A job unfolds on the board:** click a job, and the board moves there and shows its documents, status and facts in its
-  card. Close it, and you are back where you were.
+- **A job opens in a large window:** click a job to see its documents, status and facts side by side. The board stays
+  where it is.
 - **Several cards per company:** right-click a card to duplicate it, give the new one a label such as "Rejected" or "Hamburg"
   and drag jobs over. A right-click on the board adds a card for any company.
 - **Easy start:** choose the folder with your applications, tidy or not. The app reads which company and job a cover letter

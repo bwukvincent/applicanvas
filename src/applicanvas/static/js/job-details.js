@@ -4,7 +4,7 @@ import { cardForm } from "./cards.js";
 import { documentCard, includedRow, showUpload, uploadArea } from "./documents.js";
 import { cardName, details, element, formatDate, iconButton, KIND, message, sectionTitle, STATUS } from "./elements.js";
 import { showJobForm } from "./job-form.js";
-import { closeDetails, unfold } from "./panel.js";
+import { closeDetails, openJob } from "./panel.js";
 import { showUploadChoice } from "./portal-upload.js";
 import { cards, companies, jobs, load, request, sharedDocuments } from "./state.js";
 import { trashJob } from "./trash.js";
@@ -87,7 +87,7 @@ function showJob(job) {
   const columns = element("div", "columns", "");
   columns.append(documentsOf(job), aboutJob(job));
   details.replaceChildren(head, statusButtons(job), undoRedoButtons(job), columns);
-  unfold(job);
+  openJob(job);
 }
 
 /** The left column: every version of the PDFs that belong to this job. */

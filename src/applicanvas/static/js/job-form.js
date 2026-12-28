@@ -3,7 +3,7 @@
 import { showAll } from "./board.js";
 import { details, element, field, formatDate, iconButton, message, STATUS } from "./elements.js";
 import { showDetails } from "./job-details.js";
-import { closeDetails, unfold } from "./panel.js";
+import { closeDetails, openJob } from "./panel.js";
 import { companies, jobs, load, loadSuggestions, request, suggestions } from "./state.js";
 
 // Every field of the form: name in the database, label, type
@@ -96,7 +96,7 @@ export function showJobForm(job, suggestion) {
     showDetails(jobs.find(j => j.id === id));
   });
   details.replaceChildren(form);
-  if (job) unfold(job);
+  if (job) openJob(job);
   else details.hidden = false;
   details.scrollTop = 0;
   form.querySelector("input").focus();
