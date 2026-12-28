@@ -158,8 +158,21 @@ map.addEventListener("pointermove", e => {
   view.y += e.movementY;
   applyView();
 });
+// Safari and the app's own window report pinching with events of their own, TypeScript does not know them
+interface GestureEvent extends MouseEvent { scale: number }
+let pinch = 0;    // the scale so far, 0: nobody is pinching
+map.addEventListener("gesturestart", e => { e.preventDefault(); pinch = 1; });
+map.addEventListener("gesturechange", e => {
+  e.preventDefault();
+  const { scale, clientX, clientY } = e as GestureEvent;
+  zoomBy(scale / pinch, clientX, clientY);
+  pinch = scale;
+});
+map.addEventListener("gestureend", () => { pinch = 0; });
+
 map.addEventListener("wheel", e => {
   e.preventDefault();
+  if (pinch) return;
   if (e.ctrlKey || e.metaKey) zoomBy(Math.exp(-e.deltaY * 0.01), e.clientX, e.clientY);    // pinching
   else { view.x -= e.deltaX; view.y -= e.deltaY; applyView(); }
 }, { passive: false });
