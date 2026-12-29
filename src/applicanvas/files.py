@@ -1,6 +1,7 @@
 """Puts PDFs into the data folder. The database only learns the path afterwards."""
 import re
 import unicodedata
+from collections import Counter
 
 
 SPELLED_OUT = str.maketrans({
@@ -68,9 +69,29 @@ def rename_pdf(path, file_name):
     raise OSError(f"Too many files called {file_name}")
 
 
+# What people add to the end of a name to tell versions apart: "_v2", "-final", "_neu", " (1)", " copy"
+VERSION = re.compile(r"(?:[ _-]+(?:v|version[ _-]?)\d+(?:\.\d+)*|[ _-]+(?:neu|new|final|copy|kopie)| ?\(\d+\))+$", re.IGNORECASE)
+
+
+def name_without_version(path):
+    """The name a company should see: "Letter_v2.pdf" becomes "Letter.pdf". A date at the end stays."""
+    stem = VERSION.sub("", path.stem)
+    numbered = re.fullmatch(r"(.+)-\d+", stem)
+    if numbered and path.with_name(f"{numbered[1]}{path.suffix}").exists():    # "resume-2.pdf", named by save_pdf
+        stem = numbered[1]
+    return f"{stem or path.stem}{path.suffix}"
+
+
 def fill_upload_folder(folder, paths):
-    """Replaces the PDFs in the upload folder with copies of these files. The originals stay untouched."""
-    files = [(path.name, path.read_bytes()) for path in paths]    # read first: if one is missing, nothing is replaced
+    """Replaces the PDFs in the upload folder with copies of these files. The originals stay untouched.
+
+    The copies lose what marks a version. Two versions of the same document keep it, otherwise you could not tell them apart.
+    """
+    names = [name_without_version(path) for path in paths]
+    same = Counter(name.casefold() for name in names)
+    files = [
+        (name if same[name.casefold()] == 1 else path.name, path.read_bytes()) for name, path in zip(names, paths)
+    ]    # read first: if one is missing, nothing is replaced
     folder.mkdir(exist_ok=True)
     for old in folder.glob("*.pdf"):
         old.unlink()

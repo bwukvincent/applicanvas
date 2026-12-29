@@ -25,7 +25,7 @@ export function showUploadChoice(job) {
             return label;
         }),
     ] : [];
-    form.append(iconButton("close", "x-lg", "Cancel", () => showDetails(job)), element("h2", "", `Upload for “${job.title}”`), element("p", "", "The chosen PDFs replace the ones in your upload folder. The originals stay where they are."), ...choice("file-earmark-text", "Documents", job.documents, "documents", doc => newest.includes(doc)), ...choice("folder2-open", "Shared documents", sharedDocuments, "shared_documents", doc => job.shared_documents.includes(doc.id)), save, sent);
+    form.append(iconButton("close", "x-lg", "Cancel", () => showDetails(job)), element("h2", "", `Upload for “${job.title}”`), element("p", "", "The chosen PDFs replace the ones in your upload folder. There they get names without “v2” or “final”, the originals stay as they are."), ...choice("file-earmark-text", "Documents", job.documents, "documents", doc => newest.includes(doc)), ...choice("folder2-open", "Shared documents", sharedDocuments, "shared_documents", doc => job.shared_documents.includes(doc.id)), save, sent);
     const update = () => { save.disabled = sent.disabled = !form.querySelector(":checked"); };
     const chosen = () => {
         const ids = (name) => new FormData(form).getAll(name).map(Number);

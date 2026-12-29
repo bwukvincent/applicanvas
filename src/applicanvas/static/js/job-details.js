@@ -90,7 +90,7 @@ function documentsOf(job) {
         if (!versions.length)
             continue;
         const group = element("section", "", "");
-        group.append(element("h4", "", label), ...versions.map((doc, i) => documentCard(job, doc, i, versions.length)));
+        group.append(element("h4", "", label), ...versions.map((doc, i) => documentCard(job, doc, i, versions)));
         pages.append(group);
     }
     column.append(sectionTitle("file-earmark-text", "Documents"), pages, uploadArea(files => showUpload(job, files)));

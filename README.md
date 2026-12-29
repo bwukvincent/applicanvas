@@ -26,8 +26,9 @@ version was the newest and which one I had sent. All companies and people in the
 - **Documents:** drop PDFs onto a job. Several versions stay side by side, the newest first and marked with a star, each with a preview, and you can
   see which one was sent. Grades and other proofs are stored once and ticked for every job that got them.
 - **Uploading to a job portal:** choose the PDFs, and the app puts copies of them into one folder and opens it. Umlauts
-  and accents in file names are spelled out, because some portals reject them. Afterwards
-  "Mark as sent" ticks the documents and sets the status in one step.
+  and accents in file names are spelled out, because some portals reject them, and additions like "_v2" are left out.
+  Afterwards "Mark as sent" sets the status and puts a paper plane on exactly the versions you chose. A clock next to it
+  means that a newer version was already there.
 - **Trash:** drag a card, a job, an area or a PDF onto the trash can. You can restore it for 30 days.
 - **Suggestions from Claude (optional):** Claude reads a posting and fills in the form, you check it and save.
 - Light and dark mode.

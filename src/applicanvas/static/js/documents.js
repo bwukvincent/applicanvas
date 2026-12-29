@@ -54,15 +54,39 @@ export function newestBadge() {
     badge.prepend(symbol("star-fill"));
     return badge;
 }
+/** A paper plane, visible while the document is ticked. The tooltip says when you applied. If a newer version was there
+    at that time, a clock stands next to the plane. newer: the versions that were added after this one. */
+function sentMark(job, doc, newer) {
+    const sent = job.history.filter(change => change.status === "sent");
+    const sentOn = sent.length === 1 ? sent[0].since : null; // sent twice: nobody knows which time it was for this document
+    const tip = [`The company received “${fileName(doc)}”.`];
+    if (sentOn)
+        tip.push(`You applied on ${formatDate(sentOn)}.`);
+    const cameLater = newer.every(doc => sentOn && doc.added_on && doc.added_on > sentOn);
+    if (newer.length) {
+        tip.push(cameLater ? "The newer version came after that." : `There is a newer version${newer[0].added_on ? `, added on ${formatDate(newer[0].added_on)}` : ""}.`);
+    }
+    const mark = element("div", "sent-mark", "");
+    mark.append(symbol("send-fill"));
+    if (!cameLater)
+        mark.append(symbol("clock-history"));
+    mark.dataset.tip = tip.join(" ");
+    mark.setAttribute("role", "img");
+    mark.setAttribute("aria-label", mark.dataset.tip);
+    return mark;
+}
 /** A document with its first page. The newest version is large, older ones are small below it. */
-export function documentCard(job, doc, index, count) {
+export function documentCard(job, doc, index, versions) {
+    const count = versions.length;
     const row = element("div", "document page", "");
     row.classList.toggle("older", index > 0);
     const link = fileLink(doc, "/documents", "");
     link.dataset.tip = "Open the PDF";
     const picture = Object.assign(document.createElement("img"), { src: `/documents/${doc.id}/preview`, alt: "" });
     picture.addEventListener("error", () => picture.replaceWith(element("i", "", "No preview")));
-    link.append(picture, fileName(doc));
+    const preview = element("div", "preview", "");
+    preview.append(picture, sentMark(job, doc, versions.slice(0, index)));
+    link.append(preview, fileName(doc));
     row.append(link, element("span", "", addedOn(doc)));
     if (count > 1) {
         // The oldest version is A, so a letter never changes when a newer version is added
@@ -84,7 +108,9 @@ export function documentCard(job, doc, index, count) {
 /** A shared document inside a job. The tick belongs to this job only. */
 export function includedRow(job, doc) {
     const ticked = job.shared_documents.includes(doc.id);
-    return addCheckbox(sharedRow(doc), "Included", "This company received the document", ticked, async (included) => {
+    const row = sharedRow(doc);
+    row.querySelector(".sheet").append(sentMark(job, doc, []));
+    return addCheckbox(row, "Included", "This company received the document", ticked, async (included) => {
         await request(`/api/jobs/${job.id}/shared-documents/${doc.id}`, "PUT", { included });
         job.shared_documents = job.shared_documents.filter(id => id !== doc.id).concat(included ? doc.id : []);
     });

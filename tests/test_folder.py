@@ -60,6 +60,29 @@ class FileNameTest(FolderTest):
         self.assertEqual([file.name for file in (self.data / "upload").iterdir()], ["Notenuebersicht.pdf"])
         self.assertTrue(original.exists())
 
+    def upload(self, *names):
+        """The names in the upload folder after choosing these files. All of them lie in one folder."""
+        fill_upload_folder(self.data / "upload", [self.write(self.data / "job" / name, name.encode()) for name in names])
+        return sorted(file.name for file in (self.data / "upload").iterdir())
+
+    def test_the_upload_hides_the_version(self):
+        for name, expected in {
+            "Letter_v2": "Letter", "Letter_2026-12-29_v2": "Letter_2026-12-29", "Letter_neu": "Letter", "CV-Final": "CV",
+            "CV_v2_final": "CV", "CV Version 3": "CV", "CV (1)": "CV", "CV copy": "CV", "v2": "v2",
+            "Letter_2026-12-29": "Letter_2026-12-29", "Certificate-2": "Certificate-2", "Bachelor_20262": "Bachelor_20262", "Renew": "Renew",
+        }.items():
+            with self.subTest(name):
+                self.assertEqual(self.upload(f"{name}.pdf"), [f"{expected}.pdf"])
+                self.assertTrue((self.data / "job" / f"{name}.pdf").exists())
+
+    def test_two_versions_in_one_upload_stay_apart(self):
+        self.assertEqual(self.upload("Letter.pdf", "Letter_v2.pdf"), ["Letter.pdf", "Letter_v2.pdf"])
+        self.assertEqual(self.upload("Letter_v2.pdf", "letter_V3.pdf"), ["Letter_v2.pdf", "letter_V3.pdf"])
+
+    def test_a_number_from_the_app_is_a_version_too(self):
+        self.write(self.data / "job" / "CV_2026-12-29.pdf", b"first")
+        self.assertEqual(self.upload("CV_2026-12-29-2.pdf"), ["CV_2026-12-29.pdf"])
+
     def test_rename_never_replaces_a_file(self):
         old = self.write(self.data / "old.pdf", b"mine")
         other = self.write(self.data / "Zertifikat.pdf", b"other")
